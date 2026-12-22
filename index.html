@@ -6,47 +6,66 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css" />
-  <title>Video Downloader AI</title>
+  <meta name="apple-mobile-web-app-title" content="A" />
+  <title>استوديو عبدالإله</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <main class="app">
-    <header class="header">
-      <h1>محمّل الفيديو</h1>
-      <p>الصق الرابط لمعاينة الفيديو وتحميله على Safari</p>
+  <main class="container">
+    <header class="brand">
+      <h1>استوديو عبدالإله</h1>
+      <p>جلب الفيديو من الرابط أو معاينة وتحرير ملفاتك محلياً على Safari</p>
     </header>
 
-    <form id="download-form" class="card">
-      <label for="video-url" class="sr-only">رابط الفيديو</label>
-      <input
-        id="video-url"
-        type="url"
-        inputmode="url"
-        placeholder="https://example.com/video"
-        required
-      />
-      <button id="submit-btn" type="submit">جلب الفيديو</button>
-    </form>
-
-    <section id="status" class="status hidden" aria-live="polite">
-      <span class="spinner"></span>
-      <span id="status-text">جاري المعالجة...</span>
+    <section class="tabs">
+      <button id="tab-downloader" class="tab active" type="button">جلب من رابط</button>
+      <button id="tab-studio" class="tab" type="button">الاستوديو المحلي</button>
     </section>
 
-    <section id="result" class="card hidden">
-      <video id="preview" controls playsinline preload="metadata"></video>
-      <div class="meta">
-        <h2 id="video-title">معاينة الفيديو</h2>
-        <a id="download-link" class="download-btn" href="#" download target="_blank" rel="noopener">
-          تحميل الملف
+    <!-- قسم جلب الفيديو -->
+    <section id="panel-downloader" class="card">
+      <form id="download-form">
+        <input
+          id="video-url"
+          type="url"
+          placeholder="https://example.com/video"
+          required
+        />
+        <button id="submit-btn" type="submit">جلب الفيديو</button>
+      </form>
+      <p id="status" class="status" aria-live="polite"></p>
+      <div id="result" class="result hidden">
+        <h2 id="video-title"></h2>
+        <video id="video-preview" controls playsinline></video>
+        <a id="download-link" class="btn-secondary" href="#" target="_blank" rel="noopener">
+          تحميل الفيديو
         </a>
       </div>
     </section>
 
-    <p id="error-msg" class="error hidden"></p>
+    <!-- قسم الاستوديو المحلي -->
+    <section id="panel-studio" class="card hidden">
+      <label class="file-label" for="local-file">
+        اختر فيديو من جهازك للمعاينة والتحرير السريع
+      </label>
+      <input id="local-file" type="file" accept="video/*" />
+
+      <div id="studio-workspace" class="hidden">
+        <div class="preview-wrapper">
+          <video id="local-preview" controls playsinline></video>
+        </div>
+
+        <div class="controls-grid">
+          <button id="rotate-btn" type="button" class="btn-secondary">تدوير 90°</button>
+          <button id="flip-btn" type="button" class="btn-secondary">عكس أفقي</button>
+          <button id="mute-btn" type="button" class="btn-secondary">كتم / تفعيل الصوت</button>
+          <button id="speed-btn" type="button" class="btn-secondary">السرعة: 1x</button>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <script src="app.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>

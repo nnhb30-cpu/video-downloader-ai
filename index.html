@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <title>Video Downloader AI</title>
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <h1>محمّل الفيديو</h1>
+      <p>الصق الرابط لمعاينة الفيديو وتحميله على Safari</p>
+    </header>
+
+    <form id="download-form" class="card">
+      <label for="video-url" class="sr-only">رابط الفيديو</label>
+      <input
+        id="video-url"
+        type="url"
+        inputmode="url"
+        placeholder="https://example.com/video"
+        required
+      />
+      <button id="submit-btn" type="submit">جلب الفيديو</button>
+    </form>
+
+    <section id="status" class="status hidden" aria-live="polite">
+      <span class="spinner"></span>
+      <span id="status-text">جاري المعالجة...</span>
+    </section>
+
+    <section id="result" class="card hidden">
+      <video id="preview" controls playsinline preload="metadata"></video>
+      <div class="meta">
+        <h2 id="video-title">معاينة الفيديو</h2>
+        <a id="download-link" class="download-btn" href="#" download target="_blank" rel="noopener">
+          تحميل الملف
+        </a>
+      </div>
+    </section>
+
+    <p id="error-msg" class="error hidden"></p>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

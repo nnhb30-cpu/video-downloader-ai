@@ -1,8 +1,11 @@
 {
-  "name": "Video Downloader AI",
-  "short_name": "Downloader",
-  "start_url": "./",
+  "name": "استوديو عبدالإله",
+  "short_name": "A",
+  "description": "محمّل فيديو ومعاينة وتحرير سريع متوافق مع Safari",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#0f172a",
-  "theme_color": "#0f172a"
+  "theme_color": "#0f172a",
+  "lang": "ar",
+  "dir": "rtl"
 }

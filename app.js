@@ -1,61 +1,117 @@
-const API_ENDPOINT = "/api/extract"; // غيّرها إلى رابط الـ API الخاص بك عند الحاجة
+const tabDownloader = document.getElementById("tab-downloader");
+const tabStudio = document.getElementById("tab-studio");
+const panelDownloader = document.getElementById("panel-downloader");
+const panelStudio = document.getElementById("panel-studio");
 
+tabDownloader.addEventListener("click", () => {
+  tabDownloader.classList.add("active");
+  tabStudio.classList.remove("active");
+  panelDownloader.classList.remove("hidden");
+  panelStudio.classList.add("hidden");
+});
+
+tabStudio.addEventListener("click", () => {
+  tabStudio.classList.add("active");
+  tabDownloader.classList.remove("active");
+  panelStudio.classList.remove("hidden");
+  panelDownloader.classList.add("hidden");
+});
+
+// جلب الفيديو من الرابط
 const form = document.getElementById("download-form");
-const input = document.getElementById("video-url");
-const submitBtn = document.getElementById("submit-btn");
+const urlInput = document.getElementById("video-url");
 const statusEl = document.getElementById("status");
-const statusText = document.getElementById("status-text");
 const resultEl = document.getElementById("result");
-const previewEl = document.getElementById("preview");
 const titleEl = document.getElementById("video-title");
+const previewEl = document.getElementById("video-preview");
 const downloadLink = document.getElementById("download-link");
-const errorEl = document.getElementById("error-msg");
-
-function setLoading(isLoading, text = "جاري المعالجة...") {
-  submitBtn.disabled = isLoading;
-  statusEl.classList.toggle("hidden", !isLoading);
-  statusText.textContent = text;
-}
-
-function showError(message) {
-  errorEl.textContent = message;
-  errorEl.classList.remove("hidden");
-  resultEl.classList.add("hidden");
-}
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  errorEl.classList.add("hidden");
-  const url = input.value.trim();
+  const url = urlInput.value.trim();
   if (!url) return;
 
-  setLoading(true, "جاري جلب بيانات الفيديو...");
+  statusEl.textContent = "جارٍ جلب الفيديو...";
+  resultEl.classList.add("hidden");
 
   try {
-    const res = await fetch(API_ENDPOINT, {
+    const res = await fetch("/api/extract", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url })
     });
 
-    if (!res.ok) throw new Error("تعذر جلب الفيديو من الخادم.");
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      statusEl.textContent = data.error || "تعذر جلب الفيديو من الخادم.";
+      return;
+    }
 
-    if (!data.downloadUrl) throw new Error("لم يتم العثور على رابط تحميل مباشر.");
-
-    previewEl.src = data.previewUrl || data.downloadUrl;
+    statusEl.textContent = "";
     titleEl.textContent = data.title || "معاينة الفيديو";
-    downloadLink.href = data.downloadUrl;
+    previewEl.src = data.previewUrl || data.downloadUrl || "";
+    downloadLink.href = data.downloadUrl || data.previewUrl || "#";
     resultEl.classList.remove("hidden");
-  } catch (err) {
-    showError(err.message || "حدث خطأ غير متوقع.");
-  } finally {
-    setLoading(false);
+  } catch {
+    statusEl.textContent = "حدث خطأ في الاتصال بالخادم.";
   }
 });
 
+// الاستوديو المحلي
+const localFileInput = document.getElementById("local-file");
+const studioWorkspace = document.getElementById("studio-workspace");
+const localPreview = document.getElementById("local-preview");
+const rotateBtn = document.getElementById("rotate-btn");
+const flipBtn = document.getElementById("flip-btn");
+const muteBtn = document.getElementById("mute-btn");
+const speedBtn = document.getElementById("speed-btn");
+
+let rotation = 0;
+let flipped = false;
+const speeds = [0.5, 1, 1.5, 2];
+let speedIndex = 1;
+
+function applyTransform() {
+  const scaleX = flipped ? -1 : 1;
+  localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
+}
+
+localFileInput.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  localPreview.src = URL.createObjectURL(file);
+  rotation = 0;
+  flipped = false;
+  speedIndex = 1;
+  localPreview.playbackRate = 1;
+  speedBtn.textContent = "السرعة: 1x";
+  applyTransform();
+  studioWorkspace.classList.remove("hidden");
+});
+
+rotateBtn.addEventListener("click", () => {
+  rotation = (rotation + 90) % 360;
+  applyTransform();
+});
+
+flipBtn.addEventListener("click", () => {
+  flipped = !flipped;
+  applyTransform();
+});
+
+muteBtn.addEventListener("click", () => {
+  localPreview.muted = !localPreview.muted;
+  muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
+});
+
+speedBtn.addEventListener("click", () => {
+  speedIndex = (speedIndex + 1) % speeds.length;
+  const s = speeds[speedIndex];
+  localPreview.playbackRate = s;
+  speedBtn.textContent = `السرعة: ${s}x`;
+});
+
+// تسجيل Service Worker
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
-  });
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
 }

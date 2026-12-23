@@ -92,6 +92,7 @@ const studioWorkspace = document.getElementById("studio-workspace");
 const previewShell = document.getElementById("preview-shell");
 const localPreview = document.getElementById("local-preview");
 
+const autoEnhanceBtn = document.getElementById("auto-enhance-btn");
 const rotateBtn = document.getElementById("rotate-btn");
 const flipBtn = document.getElementById("flip-btn");
 const muteBtn = document.getElementById("mute-btn");
@@ -104,6 +105,7 @@ const resetBtn = document.getElementById("reset-btn");
 
 const FILTERS = {
   none: "none",
+  auto: "contrast(1.12) saturate(1.18) brightness(1.04)",
   warm: "sepia(0.28) saturate(1.25) brightness(1.04)",
   cool: "hue-rotate(185deg) saturate(0.95) brightness(1.02)",
   cinema: "contrast(1.18) saturate(0.88) brightness(0.96)",
@@ -125,14 +127,16 @@ function applyVisuals() {
   if (isComparing) {
     localPreview.style.transform = "none";
     localPreview.style.filter = "none";
-    previewShell.style.aspectRatio = "auto";
+    if (previewShell) previewShell.style.aspectRatio = "auto";
     return;
   }
   const scaleX = flipped ? -1 : 1;
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
   localPreview.style.filter = FILTERS[activeFilter] || "none";
-  previewShell.style.aspectRatio =
-    activeRatio === "original" ? "auto" : activeRatio;
+  if (previewShell) {
+    previewShell.style.aspectRatio =
+      activeRatio === "original" ? "auto" : activeRatio;
+  }
 }
 
 function resetEdits() {
@@ -203,6 +207,22 @@ localFileInput?.addEventListener("change", (e) => {
   e.target.value = "";
 });
 
+autoEnhanceBtn?.addEventListener("click", () => {
+  isComparing = false;
+  activeFilter = "auto";
+  activeRatio = "9/16";
+
+  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
+    c.classList.remove("active");
+  });
+  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.ratio === "9/16");
+  });
+  if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+
+  applyVisuals();
+});
+
 rotateBtn?.addEventListener("click", () => {
   rotation = (rotation + 90) % 360;
   applyVisuals();
@@ -224,47 +244,4 @@ speedBtn?.addEventListener("click", () => {
   speedIndex = (speedIndex + 1) % speeds.length;
   const s = speeds[speedIndex];
   localPreview.playbackRate = s;
-  speedBtn.textContent = `السرعة: ${s}x`;
-});
-
-document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    document
-      .querySelectorAll("#ratio-chips .chip")
-      .forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
-    activeRatio = chip.dataset.ratio || "original";
-    applyVisuals();
-  });
-});
-
-document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    document
-      .querySelectorAll("#filter-chips .chip")
-      .forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
-    activeFilter = chip.dataset.filter || "none";
-    applyVisuals();
-  });
-});
-
-previewTrimBtn?.addEventListener("click", () => {
-  if (!localPreview) return;
-  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-  trimActive = true;
-  localPreview.currentTime = start;
-  localPreview.play().catch(() => {});
-});
-
-compareBtn?.addEventListener("click", () => {
-  isComparing = !isComparing;
-  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
-  applyVisuals();
-});
-
-resetBtn?.addEventListener("click", resetEdits);
-
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
-}
+  speedBtn.textContent

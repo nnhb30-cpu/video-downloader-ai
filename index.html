@@ -8,12 +8,22 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <main class="app-shell">
-    <header class="topbar">
-      <div>
-        <h1>A Studio</h1>
-        <p class="subtitle">جلب الفيديو، تعديله محلياً، وحفظ مقاطعك</p>
+  <main class="page">
+    <header class="hero">
+      <div class="hero-top">
+        <span class="badge-owner">الاستوديو الشخصي</span>
+        <div class="brand-mark">A Studio<strong>VIDEO STUDIO</strong></div>
       </div>
+
+      <h1>جلب الفيديو وتعديله محلياً</h1>
+      <p class="hero-sub">
+        حمّل الفيديو من الرابط أو ارفعه من جهازك، عدّل الأبعاد والفلاتر والقص، واحفظ مقاطعك في خانة «مقاطعي المحفوظة».
+      </p>
+
+      <div class="hero-actions">
+        <button id="hero-studio-btn" class="btn-primary" type="button">فتح الاستوديو / اختيار ملف</button>
+      </div>
+
       <div class="tabs" role="tablist">
         <button id="tab-downloader" class="tab active" type="button">جلب من رابط</button>
         <button id="tab-studio" class="tab" type="button">الاستوديو المحلي</button>
@@ -23,10 +33,10 @@
     <section id="panel-downloader" class="panel">
       <div class="panel-head">
         <h2>جلب الفيديو من رابط</h2>
-        <button id="hero-studio-btn" class="btn-ghost" type="button">فتح الاستوديو / اختيار ملف</button>
+        <span class="source-badge">سريع</span>
       </div>
 
-      <form id="download-form" class="form-row">
+      <form id="download-form" class="download-form">
         <input
           id="video-url"
           type="url"
@@ -36,13 +46,13 @@
         <button class="btn-primary" type="submit">جلب</button>
       </form>
 
-      <p id="status" class="status-text"></p>
+      <p id="status" class="status"></p>
 
-      <div id="result" class="result-box hidden">
+      <div id="result" class="result hidden">
         <h3 id="video-title">معاينة الفيديو</h3>
         <video id="video-preview" controls playsinline></video>
-        <div class="actions-row">
-          <a id="download-link" class="btn-ghost" download>تنزيل</a>
+        <div class="result-actions">
+          <a id="download-link" class="btn-secondary" download>تنزيل</a>
           <button id="send-to-studio-btn" class="btn-primary" type="button">إرسال إلى الاستوديو</button>
         </div>
       </div>
@@ -54,21 +64,22 @@
         <span id="source-badge" class="source-badge hidden">رابط خارجي</span>
       </div>
 
-      <div class="upload-row">
-        <label class="btn-primary" for="local-file">اختيار ملف فيديو</label>
-        <input id="local-file" type="file" accept="video/*" hidden />
-        <button id="reset-btn" class="btn-ghost" type="button">إعادة ضبط</button>
-      </div>
+      <label class="file-drop" for="local-file">
+        <strong>اختيار ملف فيديو من جهازك</strong>
+        <span class="legal-note">MP4 / MOV / WebM — المعالجة تتم محلياً في المتصفح</span>
+        <input id="local-file" type="file" accept="video/*" />
+      </label>
 
-      <div id="studio-workspace" class="hidden">
+      <div id="studio-workspace" class="workspace hidden">
         <div id="preview-shell" class="preview-shell">
           <video id="local-preview" controls playsinline></video>
         </div>
 
-        <div class="toolbar">
-          <button id="auto-enhance-btn" class="btn-primary" type="button">
-            ✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)
-          </button>
+        <button id="auto-enhance-btn" class="btn-accent" type="button">
+          ✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)
+        </button>
+
+        <div class="controls-grid">
           <button id="rotate-btn" class="btn-ghost" type="button">تدوير 90°</button>
           <button id="flip-btn" class="btn-ghost" type="button">قلب أفقي</button>
           <button id="mute-btn" class="btn-ghost" type="button">كتم الصوت</button>
@@ -76,9 +87,9 @@
           <button id="compare-btn" class="btn-ghost" type="button">مقارنة قبل التعديل</button>
         </div>
 
-        <div class="group-block">
-          <div class="group-label">الأبعاد</div>
-          <div id="ratio-chips" class="chips-row">
+        <div class="group">
+          <span class="group-label">الأبعاد</span>
+          <div id="ratio-chips" class="chips">
             <button class="chip active" type="button" data-ratio="original">أصلي</button>
             <button class="chip" type="button" data-ratio="9/16">9:16</button>
             <button class="chip" type="button" data-ratio="1/1">1:1</button>
@@ -86,9 +97,9 @@
           </div>
         </div>
 
-        <div class="group-block">
-          <div class="group-label">الفلاتر</div>
-          <div id="filter-chips" class="chips-row">
+        <div class="group">
+          <span class="group-label">الفلاتر</span>
+          <div id="filter-chips" class="chips">
             <button class="chip active" type="button" data-filter="none">بدون</button>
             <button class="chip" type="button" data-filter="auto">تلقائي</button>
             <button class="chip" type="button" data-filter="warm">دافئ</button>
@@ -98,22 +109,27 @@
           </div>
         </div>
 
-        <div class="trim-row">
-          <label>
-            البداية (ث):
-            <input id="trim-start" type="number" min="0" step="0.1" value="0" />
-          </label>
-          <label>
-            النهاية (ث):
-            <input id="trim-end" type="number" min="0" step="0.1" value="0" />
-          </label>
-          <button id="preview-trim-btn" class="btn-ghost" type="button">معاينة القص</button>
+        <div class="trim-box">
+          <span class="group-label">القص الزمني</span>
+          <div class="trim-inputs">
+            <label>
+              البداية (ث):
+              <input id="trim-start" type="number" min="0" step="0.1" value="0" />
+            </label>
+            <label>
+              النهاية (ث):
+              <input id="trim-end" type="number" min="0" step="0.1" value="0" />
+            </label>
+            <button id="preview-trim-btn" class="btn-ghost" type="button">معاينة القص</button>
+          </div>
         </div>
 
-        <div class="export-row">
+        <div class="footer-actions">
           <button id="export-btn" class="btn-primary" type="button">تصدير المقطع</button>
-          <p id="export-status" class="status-text"></p>
+          <button id="reset-btn" class="btn-ghost" type="button">إعادة ضبط</button>
         </div>
+
+        <p id="export-status" class="status"></p>
       </div>
     </section>
 

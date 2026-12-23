@@ -6,6 +6,7 @@
   <title>A Studio — استوديو الفيديو</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
   <main class="page">
@@ -13,6 +14,14 @@
       <div class="hero-top">
         <span class="badge-owner">الاستوديو الشخصي</span>
         <div class="brand-mark">A Studio<strong>VIDEO STUDIO</strong></div>
+      </div>
+
+      <div id="auth-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0;">
+        <span id="auth-status" class="source-badge">وضع الضيف (محلي)</span>
+        <div style="display:flex;gap:8px;">
+          <button id="open-auth-btn" class="btn-ghost" type="button">تسجيل الدخول / حساب جديد</button>
+          <button id="logout-btn" class="btn-ghost hidden" type="button">تسجيل الخروج</button>
+        </div>
       </div>
 
       <h1>جلب الفيديو وتعديله محلياً</h1>
@@ -141,6 +150,26 @@
       <div id="my-exports-list" style="display:grid;gap:10px;"></div>
     </section>
   </main>
+
+  <dialog id="auth-modal" style="background:#141824;color:#f5f7fb;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:20px;width:min(92vw,380px);">
+    <form id="auth-form" method="dialog" style="display:grid;gap:12px;">
+      <h3 id="auth-modal-title" style="margin:0;">تسجيل الدخول إلى A Studio</h3>
+      <label style="display:grid;gap:6px;font-size:0.9rem;">
+        البريد الإلكتروني
+        <input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com" />
+      </label>
+      <label style="display:grid;gap:6px;font-size:0.9rem;">
+        كلمة المرور
+        <input id="auth-password" type="password" required minlength="6" autocomplete="current-password" placeholder="••••••••" />
+      </label>
+      <p id="auth-error" class="status" role="alert" style="margin:0;color:#ff6b6b;"></p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="auth-submit-btn" class="btn-primary" type="submit">دخول</button>
+        <button id="auth-toggle-mode-btn" class="btn-ghost" type="button">إنشاء حساب جديد</button>
+        <button id="auth-close-btn" class="btn-ghost" type="button">إغلاق</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="./app.js"></script>
 </body>

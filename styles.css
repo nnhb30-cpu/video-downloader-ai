@@ -280,6 +280,16 @@ video {
   padding: 8px;
 }
 
+#auto-enhance-btn.is-active {
+  box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px var(--gold);
+  filter: brightness(1.06);
+}
+
+#export-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .footer {
   text-align: center;
   margin-top: 18px;

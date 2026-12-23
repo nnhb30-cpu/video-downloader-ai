@@ -1,4 +1,4 @@
-const CACHE_NAME = "a-studio-abdulelah-v4";
+const CACHE_NAME = "a-studio-abdulelah-v5";
 const ASSETS = [
   "./",
   "./index.html",
@@ -9,7 +9,9 @@ const ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(ASSETS.map((asset) => cache.add(asset)))
+    )
   );
   self.skipWaiting();
 });

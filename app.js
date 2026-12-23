@@ -14,7 +14,6 @@ function switchTab(target) {
 tabDownloader?.addEventListener("click", () => switchTab("downloader"));
 tabStudio?.addEventListener("click", () => switchTab("studio"));
 
-// استخراج الرابط حتى لو نُسخ مع نص إضافي
 function readLink(text) {
   const found = /https?:\/\/[^\s<>"'،؛]+/i.exec(text)?.[0];
   if (!found) return text.trim();
@@ -33,18 +32,7 @@ const resultEl = document.getElementById("result");
 const titleEl = document.getElementById("video-title");
 const previewEl = document.getElementById("video-preview");
 const downloadLink = document.getElementById("download-link");
-
-// إنشاء زر "تحرير في الاستوديو" تلقائياً بجانب زر التحميل إذا لم يكن في HTML
-let sendToStudioBtn = document.getElementById("send-to-studio-btn");
-if (!sendToStudioBtn && downloadLink?.parentElement) {
-  sendToStudioBtn = document.createElement("button");
-  sendToStudioBtn.id = "send-to-studio-btn";
-  sendToStudioBtn.type = "button";
-  sendToStudioBtn.className = downloadLink.className || "mini-btn";
-  sendToStudioBtn.textContent = "فتح في الاستوديو المحلي";
-  sendToStudioBtn.style.marginInlineStart = "8px";
-  downloadLink.parentElement.appendChild(sendToStudioBtn);
-}
+const sendToStudioBtn = document.getElementById("send-to-studio-btn");
 
 let currentExtractedUrl = "";
 
@@ -91,35 +79,90 @@ form?.addEventListener("submit", async (e) => {
   }
 });
 
-// نقل الفيديو المستخرج مباشرة للاستوديو المحلي
 sendToStudioBtn?.addEventListener("click", () => {
   if (!currentExtractedUrl) return;
-  loadIntoStudio(currentExtractedUrl);
+  loadIntoStudio(currentExtractedUrl, false, true);
   switchTab("studio");
 });
 
 // ---------- الاستوديو المحلي ----------
 const localFileInput = document.getElementById("local-file");
+const sourceBadge = document.getElementById("source-badge");
 const studioWorkspace = document.getElementById("studio-workspace");
+const previewShell = document.getElementById("preview-shell");
 const localPreview = document.getElementById("local-preview");
+
 const rotateBtn = document.getElementById("rotate-btn");
 const flipBtn = document.getElementById("flip-btn");
 const muteBtn = document.getElementById("mute-btn");
 const speedBtn = document.getElementById("speed-btn");
+const trimStartInput = document.getElementById("trim-start");
+const trimEndInput = document.getElementById("trim-end");
+const previewTrimBtn = document.getElementById("preview-trim-btn");
+const compareBtn = document.getElementById("compare-btn");
+const resetBtn = document.getElementById("reset-btn");
+
+const FILTERS = {
+  none: "none",
+  warm: "sepia(0.28) saturate(1.25) brightness(1.04)",
+  cool: "hue-rotate(185deg) saturate(0.95) brightness(1.02)",
+  cinema: "contrast(1.18) saturate(0.88) brightness(0.96)",
+  vivid: "contrast(1.1) saturate(1.45) brightness(1.05)",
+};
 
 let rotation = 0;
 let flipped = false;
 const speeds = [0.5, 1, 1.5, 2];
 let speedIndex = 1;
+let activeFilter = "none";
+let activeRatio = "original";
+let isComparing = false;
+let trimActive = false;
 let activeObjectUrl = null;
 
-function applyTransform() {
+function applyVisuals() {
   if (!localPreview) return;
+  if (isComparing) {
+    localPreview.style.transform = "none";
+    localPreview.style.filter = "none";
+    previewShell.style.aspectRatio = "auto";
+    return;
+  }
   const scaleX = flipped ? -1 : 1;
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
+  localPreview.style.filter = FILTERS[activeFilter] || "none";
+  previewShell.style.aspectRatio =
+    activeRatio === "original" ? "auto" : activeRatio;
 }
 
-function loadIntoStudio(src, isObjectUrl = false) {
+function resetEdits() {
+  rotation = 0;
+  flipped = false;
+  speedIndex = 1;
+  activeFilter = "none";
+  activeRatio = "original";
+  isComparing = false;
+  trimActive = false;
+
+  if (localPreview) {
+    localPreview.playbackRate = 1;
+    localPreview.muted = false;
+  }
+  if (speedBtn) speedBtn.textContent = "السرعة: 1x";
+  if (muteBtn) muteBtn.textContent = "كتم الصوت";
+  if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+
+  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.ratio === "original");
+  });
+  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.filter === "none");
+  });
+
+  applyVisuals();
+}
+
+function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
   if (!localPreview) return;
   if (activeObjectUrl) {
     URL.revokeObjectURL(activeObjectUrl);
@@ -127,34 +170,47 @@ function loadIntoStudio(src, isObjectUrl = false) {
   }
   if (isObjectUrl) activeObjectUrl = src;
 
+  sourceBadge?.classList.toggle("hidden", !fromExtractor);
   localPreview.src = src;
   localPreview.load();
-  rotation = 0;
-  flipped = false;
-  speedIndex = 1;
-  localPreview.playbackRate = 1;
-  localPreview.muted = false;
-  if (speedBtn) speedBtn.textContent = "السرعة: 1x";
-  if (muteBtn) muteBtn.textContent = "كتم الصوت";
-  applyTransform();
+  resetEdits();
   studioWorkspace?.classList.remove("hidden");
 }
+
+localPreview?.addEventListener("loadedmetadata", () => {
+  if (trimStartInput) trimStartInput.value = "0";
+  if (trimEndInput) {
+    trimEndInput.value = Number(localPreview.duration || 0).toFixed(1);
+    trimEndInput.max = Number(localPreview.duration || 0).toFixed(1);
+  }
+});
+
+localPreview?.addEventListener("timeupdate", () => {
+  if (!trimActive) return;
+  const start = parseFloat(trimStartInput?.value || "0") || 0;
+  const end = parseFloat(trimEndInput?.value || "0") || localPreview.duration;
+  if (end > start && localPreview.currentTime >= end) {
+    localPreview.pause();
+    localPreview.currentTime = start;
+    trimActive = false;
+  }
+});
 
 localFileInput?.addEventListener("change", (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  loadIntoStudio(URL.createObjectURL(file), true);
+  loadIntoStudio(URL.createObjectURL(file), true, false);
   e.target.value = "";
 });
 
 rotateBtn?.addEventListener("click", () => {
   rotation = (rotation + 90) % 360;
-  applyTransform();
+  applyVisuals();
 });
 
 flipBtn?.addEventListener("click", () => {
   flipped = !flipped;
-  applyTransform();
+  applyVisuals();
 });
 
 muteBtn?.addEventListener("click", () => {
@@ -171,7 +227,44 @@ speedBtn?.addEventListener("click", () => {
   speedBtn.textContent = `السرعة: ${s}x`;
 });
 
-// تسجيل Service Worker
+document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document
+      .querySelectorAll("#ratio-chips .chip")
+      .forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    activeRatio = chip.dataset.ratio || "original";
+    applyVisuals();
+  });
+});
+
+document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document
+      .querySelectorAll("#filter-chips .chip")
+      .forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    activeFilter = chip.dataset.filter || "none";
+    applyVisuals();
+  });
+});
+
+previewTrimBtn?.addEventListener("click", () => {
+  if (!localPreview) return;
+  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+  trimActive = true;
+  localPreview.currentTime = start;
+  localPreview.play().catch(() => {});
+});
+
+compareBtn?.addEventListener("click", () => {
+  isComparing = !isComparing;
+  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
+  applyVisuals();
+});
+
+resetBtn?.addEventListener("click", resetEdits);
+
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }

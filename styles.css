@@ -9,12 +9,18 @@
   --gold-hover: #ffca28;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  max-width: 100%;
   font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
   background: radial-gradient(circle at top, #232936 0%, var(--bg) 60%);
   color: var(--text);
@@ -313,6 +319,15 @@ a.btn-secondary {
   border-radius: 12px;
   padding: 11px 14px;
   cursor: pointer;
+}
+
+#pan-x-row {
+  flex-wrap: wrap;
+}
+
+#pan-x-value {
+  color: var(--gold);
+  font-weight: 700;
 }
 
 .steps-list {

@@ -199,11 +199,7 @@ function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
 
   localPreview.pause();
   localPreview.removeAttribute("src");
-  if (loadedFromExtractor) {
-    localPreview.crossOrigin = "anonymous";
-  } else {
-    localPreview.removeAttribute("crossOrigin");
-  }
+  localPreview.removeAttribute("crossOrigin");
 
   localPreview.src = src;
   localPreview.load();
@@ -341,6 +337,14 @@ function createRecorder(stream, preferredMimeType) {
 
 exportBtn?.addEventListener("click", async () => {
   if (isExporting || !localPreview?.src) return;
+
+  if (loadedFromExtractor) {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "هذا الرابط الخارجي لا يسمح بالتصدير المباشر (CORS). حمّل الفيديو أولاً ثم ارفعه عبر «اختيار ملف».";
+    }
+    return;
+  }
 
   if (!("MediaRecorder" in window)) {
     if (exportStatus) {

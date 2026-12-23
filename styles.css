@@ -167,20 +167,25 @@ video {
 
 .preview-shell {
   width: 100%;
+  max-width: 360px;
+  max-height: 640px;
+  margin: 14px auto;
   display: flex;
   justify-content: center;
   align-items: center;
   background: #000;
   border-radius: 12px;
   overflow: hidden;
-  margin: 14px 0;
 }
 
 .preview-shell video {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  max-height: none;
+  display: block;
+  object-fit: contain;
   border-radius: 0;
+  transform-origin: center center;
 }
 
 .actions-row {

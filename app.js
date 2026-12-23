@@ -105,6 +105,7 @@ sendToStudioBtn?.addEventListener("click", () => {
 let exportsBox = document.getElementById("my-exports-panel");
 let exportsList = document.getElementById("my-exports-list");
 const sessionExports = [];
+let isSharingExport = false;
 
 function ensureExportsPanel() {
   if (exportsBox || !panelStudio) return;
@@ -126,31 +127,48 @@ function ensureExportsPanel() {
 }
 
 async function saveBlobToIosGallery(blob, filename) {
-  const file = new File([blob], filename, {
-    type: blob.type || "video/mp4",
-  });
+  if (isSharingExport) return "busy";
+  isSharingExport = true;
 
-  if (navigator.canShare?.({ files: [file] }) && navigator.share) {
-    try {
-      await navigator.share({
-        files: [file],
-        title: filename,
-      });
-      return "shared";
-    } catch (err) {
-      if (err?.name === "AbortError") return "cancelled";
+  try {
+    const isWebm = (blob.type || filename).toLowerCase().includes("webm");
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+    if (isIos && isWebm && exportStatus) {
+      exportStatus.textContent =
+        "تنبيه: هذا المقطع بصيغة WebM؛ Safari قد لا يحفظه في الاستوديو بشكل صحيح. استخدم «تنزيل» لحفظه في الملفات.";
     }
-  }
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return "downloaded";
+    const file = new File([blob], filename, {
+      type: blob.type || (isWebm ? "video/webm" : "video/mp4"),
+    });
+
+    if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: filename,
+        });
+        return "shared";
+      } catch (err) {
+        if (err?.name === "AbortError") return "cancelled";
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    return "downloaded";
+  } finally {
+    setTimeout(() => {
+      isSharingExport = false;
+    }, 600);
+  }
 }
 
 function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
@@ -203,9 +221,10 @@ function renderExportsVault() {
     saveBtn.addEventListener("click", async () => {
       const res = await saveBlobToIosGallery(item.blob, item.filename);
       if (exportStatus) {
+        if (res === "busy") return;
         exportStatus.textContent =
           res === "shared"
-            ? "افتح قائمة المشاركة واختر «حفظ الفيديو» لإضافته للاستوديو."
+            ? "تم فتح قائمة المشاركة؛ اختر «حفظ الفيديو» لإضافته للاستوديو."
             : res === "cancelled"
               ? "تم إغلاق نافذة الحفظ؛ المقطع لا يزال محفوظاً في الخانة."
               : "تم بدء تنزيل الملف على جهازك.";
@@ -633,10 +652,12 @@ function getCanvasSize(vw, vh, ratio) {
 
 function getSupportedMimeType() {
   const candidates = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=h264,aac",
+    "video/mp4",
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
     "video/webm",
-    "video/mp4",
   ];
   return candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
 }

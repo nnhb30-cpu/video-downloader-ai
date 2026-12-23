@@ -1,1023 +1,131 @@
-const tabDownloader = document.getElementById("tab-downloader");
-const tabStudio = document.getElementById("tab-studio");
-const panelDownloader = document.getElementById("panel-downloader");
-const panelStudio = document.getElementById("panel-studio");
-const exportsList = document.getElementById("my-exports-list");
-const exportsCount = document.getElementById("exports-count");
-
-const STORAGE_KEY = "a_studio_prefs_v1";
-const DB_NAME = "a_studio_vault_db_v1";
-const DB_STORE = "clips";
-const MAX_SAVED_CLIPS = 30;
-let sessionExports = [];
-
-// ---------- IndexedDB لحفظ المقاطع فعلياً بعد التحديث ----------
-function openClipsDB() {
-  return new Promise((resolve, reject) => {
-    if (!("indexedDB" in window)) {
-      reject(new Error("IndexedDB غير مدعوم"));
-      return;
-    }
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(DB_STORE)) {
-        const store = db.createObjectStore(DB_STORE, { keyPath: "id" });
-        store.createIndex("timestamp", "timestamp", { unique: false });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function dbPutClip(record) {
-  const db = await openClipsDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite");
-    tx.objectStore(DB_STORE).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function dbGetAllClips() {
-  const db = await openClipsDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readonly");
-    const req = tx.objectStore(DB_STORE).getAll();
-    req.onsuccess = () => {
-      const list = Array.isArray(req.result) ? req.result : [];
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      resolve(list);
-    };
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function dbDeleteClip(id) {
-  const db = await openClipsDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite");
-    tx.objectStore(DB_STORE).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-function revokeExportUrls() {
-  sessionExports.forEach((item) => {
-    if (item.url?.startsWith("blob:")) {
-      try {
-        URL.revokeObjectURL(item.url);
-      } catch {}
-    }
-  });
-}
-
-// تحميل المقاطع المحفوظة مسبقاً عند فتح الصفحة
-window.addEventListener("DOMContentLoaded", () => {
-  loadSavedExports();
-});
-
-async function loadSavedExports() {
-  revokeExportUrls();
-  try {
-    const records = await dbGetAllClips();
-    sessionExports = records
-      .filter((r) => r && r.blob instanceof Blob)
-      .map((r) => ({
-        id: r.id,
-        blob: r.blob,
-        url: URL.createObjectURL(r.blob),
-        filename: r.filename || "a-studio-video.mp4",
-        sourceLabel: r.sourceLabel || "تصدير محلي",
-        timestamp: r.timestamp || Date.now(),
-      }));
-  } catch {
-    sessionExports = [];
-  }
-  renderExportsVault();
-}
-
-function switchTab(target) {
-  const isDownloader = target === "downloader";
-  tabDownloader?.classList.toggle("active", isDownloader);
-  tabStudio?.classList.toggle("active", !isDownloader);
-  panelDownloader?.classList.toggle("hidden", !isDownloader);
-  panelStudio?.classList.toggle("hidden", isDownloader);
-}
-
-tabDownloader?.addEventListener("click", () => switchTab("downloader"));
-tabStudio?.addEventListener("click", () => switchTab("studio"));
-
-document.getElementById("hero-studio-btn")?.addEventListener("click", () => {
-  switchTab("studio");
-  document.getElementById("local-file")?.click();
-});
-
-function readLink(text) {
-  const found = /https?:\/\/[^\s<>"'،؛]+/i.exec(text)?.[0];
-  if (!found) return text.trim();
-  try {
-    return new URL(found).href.replace(/[.,!)\]»]+$/, "");
-  } catch {
-    return text.trim();
-  }
-}
-
-// ---------- جلب الفيديو من الرابط ----------
-const form = document.getElementById("download-form");
-const urlInput = document.getElementById("video-url");
-const statusEl = document.getElementById("status");
-const resultEl = document.getElementById("result");
-const titleEl = document.getElementById("video-title");
-const previewEl = document.getElementById("video-preview");
-const downloadLink = document.getElementById("download-link");
-const sendToStudioBtn = document.getElementById("send-to-studio-btn");
-
-let currentExtractedUrl = "";
-
-form?.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const url = readLink(urlInput.value);
-  if (!url) return;
-  urlInput.value = url;
-
-  statusEl.textContent = "جارٍ جلب الفيديو...";
-  resultEl.classList.add("hidden");
-  previewEl.removeAttribute("src");
-  previewEl.load();
-
-  try {
-    const res = await fetch("/api/extract", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      statusEl.textContent = data.error || "تعذر جلب الفيديو من الخادم.";
-      return;
-    }
-
-    const videoUrl = data.url || data.previewUrl || data.downloadUrl || "";
-    if (!videoUrl) {
-      statusEl.textContent = "لم يتم العثور على رابط تشغيل صالح.";
-      return;
-    }
-
-    currentExtractedUrl = videoUrl;
-    statusEl.textContent = "";
-    titleEl.textContent = data.title || "معاينة الفيديو";
-    previewEl.src = videoUrl;
-    previewEl.load();
-    downloadLink.href = videoUrl;
-    const filename = data.filename || "a-studio-video.mp4";
-    downloadLink.setAttribute("download", filename);
-    resultEl.classList.remove("hidden");
-
-    try {
-      const blobRes = await fetch(videoUrl);
-      if (blobRes.ok) {
-        const blob = await blobRes.blob();
-        if (blob.size > 0) await addToExportsVault(blob, filename, "جلب من رابط");
-      }
-    } catch {}
-  } catch {
-    statusEl.textContent = "حدث خطأ في الاتصال بالخادم.";
-  }
-});
-
-sendToStudioBtn?.addEventListener("click", () => {
-  if (!currentExtractedUrl) return;
-  loadIntoStudio(currentExtractedUrl, false, true);
-  switchTab("studio");
-});
-
-// ---------- إدارة خانة "مقاطعي" الدائمة ----------
-let isSharingExport = false;
-
-async function saveBlobToIosGallery(blob, filename) {
-  if (isSharingExport) return "busy";
-  isSharingExport = true;
-
-  try {
-    const isWebm = (blob.type || filename).toLowerCase().includes("webm");
-    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-
-    if (isIos && isWebm && exportStatus) {
-      exportStatus.textContent =
-        "تنبيه: هذا المقطع بصيغة WebM؛ Safari قد لا يحفظه في الاستوديو بشكل صحيح. استخدم «تنزيل» لحفظه في الملفات.";
-    }
-
-    const file = new File([blob], filename, {
-      type: blob.type || (isWebm ? "video/webm" : "video/mp4"),
-    });
-
-    if (navigator.canShare?.({ files: [file] }) && navigator.share) {
-      try {
-        await navigator.share({
-          files: [file],
-          title: filename,
-        });
-        return "shared";
-      } catch (err) {
-        if (err?.name === "AbortError") return "cancelled";
-      }
-    }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    return "downloaded";
-  } finally {
-    setTimeout(() => {
-      isSharingExport = false;
-    }, 600);
-  }
-}
-
-async function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
-  if (!exportsList) return;
-
-  const id = Date.now() + "_" + Math.random().toString(36).substring(2, 7);
-  const timestamp = Date.now();
-  const url = URL.createObjectURL(blob);
-
-  const item = {
-    id,
-    blob,
-    url,
-    filename,
-    sourceLabel,
-    timestamp,
-  };
-
-  sessionExports.unshift(item);
-
-  try {
-    await dbPutClip({ id, blob, filename, sourceLabel, timestamp });
-    if (sessionExports.length > MAX_SAVED_CLIPS) {
-      const overflow = sessionExports.splice(MAX_SAVED_CLIPS);
-      for (const oldItem of overflow) {
-        if (oldItem.url?.startsWith("blob:")) {
-          try {
-            URL.revokeObjectURL(oldItem.url);
-          } catch {}
-        }
-        await dbDeleteClip(oldItem.id).catch(() => {});
-      }
-    }
-  } catch {
-    if (exportStatus) {
-      exportStatus.textContent =
-        "تمت إضافة المقطع للجلسة الحالية، لكن تعذر حفظه في قاعدة المتصفح (قد تكون المساحة ممتلئة).";
-    }
-  }
-
-  renderExportsVault();
-}
-
-async function removeClipFromVault(id) {
-  const target = sessionExports.find((x) => x.id === id);
-  if (target?.url?.startsWith("blob:")) {
-    try {
-      URL.revokeObjectURL(target.url);
-    } catch {}
-  }
-  sessionExports = sessionExports.filter((x) => x.id !== id);
-  await dbDeleteClip(id).catch(() => {});
-  renderExportsVault();
-}
-
-function renderExportsVault() {
-  if (!exportsList) return;
-  exportsList.innerHTML = "";
-
-  if (exportsCount) {
-    exportsCount.textContent = String(sessionExports.length);
-  }
-
-  sessionExports.forEach((item) => {
-    const card = document.createElement("div");
-    card.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px;border-radius:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);";
-
-    const info = document.createElement("div");
-    info.style.cssText = "display:flex;gap:12px;align-items:center;min-width:200px;flex:1;";
-
-    const vid = document.createElement("video");
-    vid.src = item.url;
-    vid.controls = true;
-    vid.playsInline = true;
-    vid.style.cssText = "width:92px;height:140px;object-fit:cover;border-radius:10px;background:#000;";
-
-    const meta = document.createElement("div");
-    meta.innerHTML = `
-      <div style="font-weight:700;">${item.filename}</div>
-      <div style="font-size:0.82rem;color:#a6b0bf;margin-top:4px;">${item.sourceLabel}</div>
-    `;
-
-    info.append(vid, meta);
-
-    const actions = document.createElement("div");
-    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
-
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn-primary";
-    saveBtn.textContent = "حفظ في الاستوديو";
-    saveBtn.addEventListener("click", async () => {
-      const res = await saveBlobToIosGallery(item.blob, item.filename);
-      if (exportStatus) {
-        if (res === "busy") return;
-        exportStatus.textContent =
-          res === "shared"
-            ? "تم فتح قائمة المشاركة؛ اختر «حفظ الفيديو» لإضافته للاستوديو."
-            : res === "cancelled"
-              ? "تم إغلاق نافذة الحفظ؛ المقطع لا يزال محفوظاً في الخانة."
-              : "تم بدء تنزيل الملف على جهازك.";
-      }
-    });
-
-    const dlLink = document.createElement("a");
-    dlLink.href = item.url;
-    dlLink.download = item.filename;
-    dlLink.className = "btn-ghost";
-    dlLink.textContent = "تنزيل";
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn-ghost";
-    delBtn.textContent = "حذف";
-    delBtn.style.cssText = "border-color:rgba(255,90,90,0.45);color:#ff9e9e;";
-    delBtn.addEventListener("click", () => {
-      removeClipFromVault(item.id);
-    });
-
-    actions.append(saveBtn, dlLink, delBtn);
-    card.append(info, actions);
-    exportsList.appendChild(card);
-  });
-}
-
-// ---------- الاستوديو المحلي ----------
-const localFileInput = document.getElementById("local-file");
-const sourceBadge = document.getElementById("source-badge");
-const studioWorkspace = document.getElementById("studio-workspace");
-const previewShell = document.getElementById("preview-shell");
-const localPreview = document.getElementById("local-preview");
-
-const autoEnhanceBtn = document.getElementById("auto-enhance-btn");
-const rotateBtn = document.getElementById("rotate-btn");
-const flipBtn = document.getElementById("flip-btn");
-const muteBtn = document.getElementById("mute-btn");
-const speedBtn = document.getElementById("speed-btn");
-const trimStartInput = document.getElementById("trim-start");
-const trimEndInput = document.getElementById("trim-end");
-const previewTrimBtn = document.getElementById("preview-trim-btn");
-const compareBtn = document.getElementById("compare-btn");
-const exportBtn = document.getElementById("export-btn");
-const exportStatus = document.getElementById("export-status");
-const resetBtn = document.getElementById("reset-btn");
-
-const FILTERS = {
-  none: "none",
-  auto: "contrast(1.12) saturate(1.18) brightness(1.04)",
-  warm: "sepia(0.28) saturate(1.25) brightness(1.04)",
-  cool: "hue-rotate(185deg) saturate(0.95) brightness(1.02)",
-  cinema: "contrast(1.18) saturate(0.88) brightness(0.96)",
-  vivid: "contrast(1.1) saturate(1.45) brightness(1.05)",
-};
-
-let rotation = 0;
-let flipped = false;
-const speeds = [0.5, 1, 1.5, 2];
-let speedIndex = 1;
-let activeFilter = "none";
-let activeRatio = "original";
-let panX = 0;
-let isComparing = false;
-let trimActive = false;
-let activeObjectUrl = null;
-let isExporting = false;
-let loadedFromExtractor = false;
-
-let panSlider = document.getElementById("pan-x-slider");
-let panValueLabel = document.getElementById("pan-x-value");
-let progressWrap = document.getElementById("export-progress-wrap");
-let progressBar = document.getElementById("export-progress-bar");
-let cancelExportBtn = document.getElementById("cancel-export-btn");
-let quickTrimRow = document.getElementById("quick-trim-row");
-let cancelCurrentExport = null;
-
-function ensureExtraControls() {
-  if (!studioWorkspace) return;
-
-  if (!quickTrimRow && previewTrimBtn?.parentElement) {
-    quickTrimRow = document.createElement("div");
-    quickTrimRow.id = "quick-trim-row";
-    quickTrimRow.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;";
-
-    const hint = document.createElement("span");
-    hint.textContent = "اختصار مدة التصدير:";
-    hint.style.cssText = "font-size:0.82rem;color:#a6b0bf;";
-    quickTrimRow.appendChild(hint);
-
-    [5, 10, 15].forEach((sec) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "chip";
-      btn.textContent = `${sec} ث`;
-      btn.addEventListener("click", () => {
-        const dur = Number(localPreview?.duration || 0);
-        const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-        const targetEnd = dur ? Math.min(dur, start + sec) : start + sec;
-        if (trimEndInput) trimEndInput.value = targetEnd.toFixed(1);
-      });
-      quickTrimRow.appendChild(btn);
-    });
-
-    previewTrimBtn.parentElement.insertAdjacentElement("afterend", quickTrimRow);
-  }
-
-  if (!panSlider) {
-    const row = document.createElement("div");
-    row.id = "pan-x-row";
-    row.style.cssText =
-      "display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);";
-
-    const label = document.createElement("label");
-    label.htmlFor = "pan-x-slider";
-    label.textContent = "تحريك القص الأفقي:";
-    label.style.cssText = "font-size:0.9rem;white-space:nowrap;";
-
-    panSlider = document.createElement("input");
-    panSlider.type = "range";
-    panSlider.id = "pan-x-slider";
-    panSlider.min = "-100";
-    panSlider.max = "100";
-    panSlider.step = "1";
-    panSlider.value = String(panX);
-    panSlider.style.cssText = "flex:1;cursor:pointer;";
-
-    panValueLabel = document.createElement("span");
-    panValueLabel.id = "pan-x-value";
-    panValueLabel.textContent = "وسط (0%)";
-    panValueLabel.style.cssText = "font-size:0.85rem;min-width:86px;text-align:center;";
-
-    row.append(label, panSlider, panValueLabel);
-
-    const anchor = exportBtn?.parentElement || studioWorkspace;
-    anchor.insertBefore(row, exportBtn || null);
-  }
-
-  panSlider?.addEventListener("input", () => {
-    panX = Math.max(-100, Math.min(100, Number(panSlider.value) || 0));
-    updatePanLabel();
-    applyVisuals();
-    savePrefs();
-  });
-
-  if (!cancelExportBtn && exportBtn?.parentElement) {
-    cancelExportBtn = document.createElement("button");
-    cancelExportBtn.type = "button";
-    cancelExportBtn.id = "cancel-export-btn";
-    cancelExportBtn.className = "btn-ghost hidden";
-    cancelExportBtn.textContent = "إلغاء التصدير";
-    cancelExportBtn.style.cssText =
-      "border-color:rgba(255,90,90,0.55);color:#ff9e9e;";
-    exportBtn.insertAdjacentElement("afterend", cancelExportBtn);
-
-    cancelExportBtn.addEventListener("click", () => {
-      cancelCurrentExport?.();
-    });
-  }
-
-  if (!progressWrap && exportStatus) {
-    progressWrap = document.createElement("div");
-    progressWrap.id = "export-progress-wrap";
-    progressWrap.style.cssText =
-      "display:none;width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden;margin-top:8px;";
-
-    progressBar = document.createElement("div");
-    progressBar.id = "export-progress-bar";
-    progressBar.style.cssText =
-      "width:0%;height:100%;background:#f5b700;transition:width 120ms linear;";
-
-    progressWrap.appendChild(progressBar);
-    exportStatus.insertAdjacentElement("afterend", progressWrap);
-  }
-}
-
-function updatePanLabel() {
-  if (!panValueLabel) return;
-  if (panX === 0) panValueLabel.textContent = "وسط (0%)";
-  else if (panX < 0) panValueLabel.textContent = `يسار (${panX}%)`;
-  else panValueLabel.textContent = `يمين (+${panX}%)`;
-}
-
-function setExportProgress(percent, text = "") {
-  if (exportStatus && text) exportStatus.textContent = text;
-  if (!progressWrap || !progressBar) return;
-  if (percent === null) {
-    progressWrap.style.display = "none";
-    progressBar.style.width = "0%";
-    return;
-  }
-  const clamped = Math.max(0, Math.min(100, percent));
-  progressWrap.style.display = "block";
-  progressBar.style.width = `${clamped.toFixed(0)}%`;
-}
-
-function savePrefs() {
-  try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        activeFilter,
-        activeRatio,
-        speedIndex,
-        panX,
-        muted: Boolean(localPreview?.muted),
-      })
-    );
-  } catch {}
-}
-
-function loadPrefs() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const prefs = JSON.parse(raw);
-    if (prefs.activeFilter && FILTERS[prefs.activeFilter]) activeFilter = prefs.activeFilter;
-    if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) activeRatio = prefs.activeRatio;
-    if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) speedIndex = prefs.speedIndex;
-    if (typeof prefs.panX === "number") panX = Math.max(-100, Math.min(100, prefs.panX));
-    if (localPreview && typeof prefs.muted === "boolean") localPreview.muted = prefs.muted;
-  } catch {}
-}
-
-function syncChipStates() {
-  const showRatio = isComparing ? "original" : activeRatio;
-  const showFilter = isComparing ? "none" : activeFilter;
-
-  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.ratio === showRatio);
-  });
-  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.filter === showFilter);
-  });
-
-  if (autoEnhanceBtn) {
-    const autoOn = !isComparing && activeFilter === "auto" && activeRatio === "9/16";
-    autoEnhanceBtn.classList.toggle("is-active", autoOn);
-    autoEnhanceBtn.textContent = autoOn
-      ? "تم تفعيل التحسين التلقائي (9:16)"
-      : "✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)";
-  }
-
-  if (panSlider) panSlider.value = String(panX);
-  updatePanLabel();
-
-  if (speedBtn) speedBtn.textContent = `السرعة: ${speeds[speedIndex]}x`;
-  if (muteBtn && localPreview) {
-    muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
-  }
-}
-
-function applyVisuals() {
-  if (!localPreview) return;
-  if (isComparing) {
-    localPreview.style.transform = "none";
-    localPreview.style.filter = "none";
-    localPreview.style.objectFit = "contain";
-    localPreview.style.objectPosition = "50% 50%";
-    if (previewShell) previewShell.style.aspectRatio = "auto";
-    syncChipStates();
-    return;
-  }
-  const scaleX = flipped ? -1 : 1;
-  const posX = 50 - panX * 0.5;
-  localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
-  localPreview.style.filter = FILTERS[activeFilter] || "none";
-  localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
-  localPreview.style.objectPosition = `${posX}% 50%`;
-  if (previewShell) {
-    previewShell.style.aspectRatio = activeRatio === "original" ? "auto" : activeRatio;
-  }
-  syncChipStates();
-}
-
-function resetEdits() {
-  rotation = 0;
-  flipped = false;
-  speedIndex = 1;
-  activeFilter = "none";
-  activeRatio = "original";
-  panX = 0;
-  isComparing = false;
-  trimActive = false;
-
-  if (localPreview) {
-    localPreview.playbackRate = 1;
-    localPreview.muted = false;
-  }
-  if (speedBtn) speedBtn.textContent = "السرعة: 1x";
-  if (muteBtn) muteBtn.textContent = "كتم الصوت";
-  if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-  setExportProgress(null, "");
-
-  savePrefs();
-  applyVisuals();
-}
-
-function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
-  if (!localPreview) return;
-  ensureExtraControls();
-  loadPrefs();
-
-  if (activeObjectUrl) {
-    URL.revokeObjectURL(activeObjectUrl);
-    activeObjectUrl = null;
-  }
-  if (isObjectUrl) activeObjectUrl = src;
-
-  loadedFromExtractor = Boolean(fromExtractor && !isObjectUrl);
-  sourceBadge?.classList.toggle("hidden", !loadedFromExtractor);
-
-  localPreview.pause();
-  localPreview.removeAttribute("src");
-  localPreview.removeAttribute("crossOrigin");
-
-  localPreview.src = src;
-  localPreview.load();
-  localPreview.playbackRate = speeds[speedIndex];
-  setExportProgress(null, "");
-  applyVisuals();
-  studioWorkspace?.classList.remove("hidden");
-}
-
-localPreview?.addEventListener("loadedmetadata", () => {
-  const dur = Number(localPreview.duration || 0);
-  if (trimStartInput) trimStartInput.value = "0";
-  if (trimEndInput) {
-    trimEndInput.value = dur ? dur.toFixed(1) : "0";
-    trimEndInput.max = dur ? dur.toFixed(1) : "0";
-  }
-});
-
-localPreview?.addEventListener("timeupdate", () => {
-  if (!trimActive) return;
-  const start = parseFloat(trimStartInput?.value || "0") || 0;
-  const end = parseFloat(trimEndInput?.value || "0") || localPreview.duration;
-  if (end > start && localPreview.currentTime >= end) {
-    localPreview.pause();
-    localPreview.currentTime = start;
-    trimActive = false;
-  }
-});
-
-localFileInput?.addEventListener("change", (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  loadIntoStudio(URL.createObjectURL(file), true, false);
-  e.target.value = "";
-});
-
-autoEnhanceBtn?.addEventListener("click", () => {
-  isComparing = false;
-  activeFilter = "auto";
-  activeRatio = "9/16";
-  if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-  savePrefs();
-  applyVisuals();
-});
-
-rotateBtn?.addEventListener("click", () => {
-  rotation = (rotation + 90) % 360;
-  applyVisuals();
-});
-
-flipBtn?.addEventListener("click", () => {
-  flipped = !flipped;
-  applyVisuals();
-});
-
-muteBtn?.addEventListener("click", () => {
-  if (!localPreview) return;
-  localPreview.muted = !localPreview.muted;
-  muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
-  savePrefs();
-});
-
-speedBtn?.addEventListener("click", () => {
-  if (!localPreview) return;
-  speedIndex = (speedIndex + 1) % speeds.length;
-  const s = speeds[speedIndex];
-  localPreview.playbackRate = s;
-  speedBtn.textContent = `السرعة: ${s}x`;
-  savePrefs();
-});
-
-document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    isComparing = false;
-    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-    activeRatio = chip.dataset.ratio || "original";
-    savePrefs();
-    applyVisuals();
-  });
-});
-
-document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    isComparing = false;
-    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-    activeFilter = chip.dataset.filter || "none";
-    savePrefs();
-    applyVisuals();
-  });
-});
-
-previewTrimBtn?.addEventListener("click", () => {
-  if (!localPreview) return;
-  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-  trimActive = true;
-  localPreview.currentTime = start;
-  localPreview.play().catch(() => {});
-});
-
-compareBtn?.addEventListener("click", () => {
-  isComparing = !isComparing;
-  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
-  applyVisuals();
-});
-
-resetBtn?.addEventListener("click", resetEdits);
-
-// ---------- التصدير المحلي (Canvas + MediaRecorder) ----------
-function getCanvasSize(vw, vh, ratio) {
-  if (ratio === "9/16") return { w: 720, h: 1280 };
-  if (ratio === "1/1") return { w: 720, h: 720 };
-  if (ratio === "16/9") return { w: 1280, h: 720 };
-  return { w: vw || 720, h: vh || 1280 };
-}
-
-function getSupportedMimeType() {
-  const candidates = [
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-    "video/mp4;codecs=h264,aac",
-    "video/mp4",
-    "video/webm;codecs=vp9,opus",
-    "video/webm;codecs=vp8,opus",
-    "video/webm",
-  ];
-  return candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
-}
-
-function createRecorder(stream, preferredMimeType) {
-  if (preferredMimeType) {
-    try {
-      return { recorder: new MediaRecorder(stream, { mimeType: preferredMimeType }), mimeType: preferredMimeType };
-    } catch {}
-  }
-  const recorder = new MediaRecorder(stream);
-  return { recorder, mimeType: recorder.mimeType || "video/webm" };
-}
-
-exportBtn?.addEventListener("click", async () => {
-  if (isExporting || !localPreview?.src) return;
-  ensureExtraControls();
-
-  if (loadedFromExtractor) {
-    if (exportStatus) {
-      exportStatus.textContent =
-        "هذا الرابط الخارجي لا يسمح بالتصدير المباشر (CORS). حمّل الفيديو أولاً ثم ارفعه عبر «اختيار ملف».";
-    }
-    return;
-  }
-
-  if (!("MediaRecorder" in window)) {
-    if (exportStatus) exportStatus.textContent = "متصفحك لا يدعم التصدير المباشر عبر MediaRecorder.";
-    return;
-  }
-
-  const vw = localPreview.videoWidth;
-  const vh = localPreview.videoHeight;
-  if (!vw || !vh) {
-    if (exportStatus) exportStatus.textContent = "انتظر حتى يكتمل تحميل الفيديو ثم أعد المحاولة.";
-    return;
-  }
-
-  const duration = Number(localPreview.duration || 0);
-  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-  const rawEnd = parseFloat(trimEndInput?.value || "0") || duration;
-  const end = duration ? Math.min(duration, Math.max(start + 0.2, rawEnd)) : Math.max(start + 0.2, rawEnd);
-  const span = Math.max(0.2, end - start);
-
-  const { w, h } = getCanvasSize(vw, vh, activeRatio);
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-
-  if (typeof canvas.captureStream !== "function") {
-    if (exportStatus) exportStatus.textContent = "متصفحك لا يدعم التقاط إطارات Canvas للتصدير.";
-    return;
-  }
-
-  const canvasStream = canvas.captureStream(30);
-
-  let audioTracks = [];
-  let capturedStream = null;
-  let audioWarning = "";
-  if (!localPreview.muted && typeof localPreview.captureStream === "function") {
-    try {
-      capturedStream = localPreview.captureStream();
-      audioTracks = capturedStream.getAudioTracks();
-      if (audioTracks.length === 0) {
-        audioWarning = " (تنبيه: خرج الملف بدون صوت بسبب قيود captureStream في المتصفح)";
-      }
-    } catch {
-      audioTracks = [];
-      audioWarning = " (تنبيه: تعذر التقاط مسار الصوت في المتصفح)";
-    }
-  }
-
-  const combinedStream = new MediaStream([
-    ...canvasStream.getVideoTracks(),
-    ...audioTracks,
-  ]);
-
-  let recorder;
-  let usedMimeType = "";
-  try {
-    const created = createRecorder(combinedStream, getSupportedMimeType());
-    recorder = created.recorder;
-    usedMimeType = created.mimeType;
-  } catch {
-    if (exportStatus) {
-      exportStatus.textContent =
-        "تعذر تصدير هذا الرابط مباشرة بسبب قيود CORS. نزّل الفيديو ثم ارفعه في الاستوديو المحلي.";
-    }
-    return;
-  }
-
-  const chunks = [];
-  let finalized = false;
-  let cancelledByUser = false;
-  let rafId = null;
-
-  function stopTracks() {
-    canvasStream.getTracks().forEach((t) => t.stop());
-    capturedStream?.getTracks().forEach((t) => t.stop());
-  }
-
-  async function finishExport(errorMsg = "") {
-    if (finalized) return;
-    finalized = true;
-    if (rafId) cancelAnimationFrame(rafId);
-    stopTracks();
-
-    isExporting = false;
-    cancelCurrentExport = null;
-    if (exportBtn) exportBtn.disabled = false;
-    cancelExportBtn?.classList.add("hidden");
-
-    if (cancelledByUser) {
-      setExportProgress(null, "تم إلغاء التصدير المحلي ولم يتم تنزيل الملف.");
-      return;
-    }
-
-    const blob = new Blob(chunks, { type: usedMimeType || "video/webm" });
-    if (errorMsg || blob.size === 0) {
-      setExportProgress(
-        null,
-        errorMsg ||
-          "خرج الملف فارغاً (0 بايت)؛ غالباً بسبب قيود CORS على الرابط الخارجي. نزّل الفيديو ثم ارفعه في الاستوديو المحلي."
-      );
-      return;
-    }
-
-    const ext = usedMimeType.includes("mp4") ? "mp4" : "webm";
-    const filename = `a-studio-edited.${ext}`;
-    await addToExportsVault(blob, filename, "تصدير محلي");
-    setExportProgress(100, `تم التصدير وإضافته إلى خانة «مقاطعي» للحفظ في الاستوديو.${audioWarning}`);
-  }
-
-  cancelCurrentExport = () => {
-    if (!isExporting || finalized) return;
-    cancelledByUser = true;
-    localPreview.pause();
-    if (recorder.state !== "inactive") {
-      try {
-        recorder.stop();
-      } catch {
-        finishExport("تم إلغاء التصدير المحلي.");
-      }
-    } else {
-      finishExport("تم إلغاء التصدير المحلي.");
-    }
-  };
-
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-  };
-  recorder.onerror = () => finishExport("حدث خطأ أثناء التسجيل المحلي؛ جرّب رفع ملف فيديو من جهازك مباشرة.");
-  recorder.onstop = () => finishExport();
-
-  isExporting = true;
-  isComparing = false;
-  trimActive = false;
-  applyVisuals();
-
-  if (exportBtn) exportBtn.disabled = true;
-  cancelExportBtn?.classList.remove("hidden");
-
-  const longNote = span > 60 ? " (مقطع طويل — يمكنك الإلغاء بأي وقت)" : "";
-  setExportProgress(0, `جارٍ التصدير المحلي (0%) — متبقي ~${span.toFixed(1)} ث${longNote}`);
-
-  function drawFrame() {
-    ctx.save();
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, w, h);
-    ctx.filter = FILTERS[activeFilter] || "none";
-    ctx.translate(w / 2, h / 2);
-    ctx.rotate((rotation * Math.PI) / 180);
-    ctx.scale(flipped ? -1 : 1, 1);
-
-    const rot90 = rotation % 180 !== 0;
-    const targetW = rot90 ? h : w;
-    const targetH = rot90 ? w : h;
-    const scale =
-      activeRatio === "original"
-        ? Math.min(targetW / vw, targetH / vh)
-        : Math.max(targetW / vw, targetH / vh);
-    const dw = vw * scale;
-    const dh = vh * scale;
-
-    const maxShiftX = Math.max(0, (dw - targetW) / 2);
-    const shiftX = (panX / 100) * maxShiftX;
-
-    ctx.drawImage(localPreview, -dw / 2 - shiftX, -dh / 2, dw, dh);
-    ctx.restore();
-  }
-
-  function loop() {
-    if (!isExporting || finalized) return;
-    try {
-      drawFrame();
-    } catch {
-      localPreview.pause();
-      if (recorder.state !== "inactive") recorder.stop();
-      finishExport("تعذر قراءة إطارات الفيديو للـ Canvas بسبب قيود CORS. نزّل الفيديو ثم ارفعه محلياً.");
-      return;
-    }
-
-    const elapsed = Math.max(0, Math.min(span, localPreview.currentTime - start));
-    const pct = (elapsed / span) * 100;
-    const rem = Math.max(0, end - localPreview.currentTime);
-    setExportProgress(pct, `جارٍ التصدير المحلي (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`);
-
-    if (localPreview.currentTime >= end || localPreview.ended) {
-      localPreview.pause();
-      if (recorder.state !== "inactive") recorder.stop();
-      return;
-    }
-    rafId = requestAnimationFrame(loop);
-  }
-
-  try {
-    if (Math.abs(localPreview.currentTime - start) > 0.05) {
-      localPreview.currentTime = start;
-      await new Promise((resolve) => {
-        const onSeeked = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(resolve, 1500);
-        localPreview.addEventListener("seeked", onSeeked, { once: true });
-      });
-    }
-    localPreview.playbackRate = speeds[speedIndex];
-    recorder.start(250);
-    await localPreview.play();
-    loop();
-  } catch {
-    if (recorder.state !== "inactive") recorder.stop();
-    finishExport("تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي.");
-  }
-});
-
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
-}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A Studio — استوديو الفيديو</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div>
+        <h1>A Studio</h1>
+        <p class="subtitle">جلب الفيديو، تعديله محلياً، وحفظ مقاطعك</p>
+      </div>
+      <div class="tabs" role="tablist">
+        <button id="tab-downloader" class="tab active" type="button">جلب من رابط</button>
+        <button id="tab-studio" class="tab" type="button">الاستوديو المحلي</button>
+      </div>
+    </header>
+
+    <section id="panel-downloader" class="panel">
+      <div class="panel-head">
+        <h2>جلب الفيديو من رابط</h2>
+        <button id="hero-studio-btn" class="btn-ghost" type="button">فتح الاستوديو / اختيار ملف</button>
+      </div>
+
+      <form id="download-form" class="form-row">
+        <input
+          id="video-url"
+          type="url"
+          placeholder="الصق رابط الفيديو هنا..."
+          required
+        />
+        <button class="btn-primary" type="submit">جلب</button>
+      </form>
+
+      <p id="status" class="status-text"></p>
+
+      <div id="result" class="result-box hidden">
+        <h3 id="video-title">معاينة الفيديو</h3>
+        <video id="video-preview" controls playsinline></video>
+        <div class="actions-row">
+          <a id="download-link" class="btn-ghost" download>تنزيل</a>
+          <button id="send-to-studio-btn" class="btn-primary" type="button">إرسال إلى الاستوديو</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-studio" class="panel hidden">
+      <div class="panel-head">
+        <h2>الاستوديو المحلي</h2>
+        <span id="source-badge" class="source-badge hidden">رابط خارجي</span>
+      </div>
+
+      <div class="upload-row">
+        <label class="btn-primary" for="local-file">اختيار ملف فيديو</label>
+        <input id="local-file" type="file" accept="video/*" hidden />
+        <button id="reset-btn" class="btn-ghost" type="button">إعادة ضبط</button>
+      </div>
+
+      <div id="studio-workspace" class="hidden">
+        <div id="preview-shell" class="preview-shell">
+          <video id="local-preview" controls playsinline></video>
+        </div>
+
+        <div class="toolbar">
+          <button id="auto-enhance-btn" class="btn-primary" type="button">
+            ✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)
+          </button>
+          <button id="rotate-btn" class="btn-ghost" type="button">تدوير 90°</button>
+          <button id="flip-btn" class="btn-ghost" type="button">قلب أفقي</button>
+          <button id="mute-btn" class="btn-ghost" type="button">كتم الصوت</button>
+          <button id="speed-btn" class="btn-ghost" type="button">السرعة: 1x</button>
+          <button id="compare-btn" class="btn-ghost" type="button">مقارنة قبل التعديل</button>
+        </div>
+
+        <div class="group-block">
+          <div class="group-label">الأبعاد</div>
+          <div id="ratio-chips" class="chips-row">
+            <button class="chip active" type="button" data-ratio="original">أصلي</button>
+            <button class="chip" type="button" data-ratio="9/16">9:16</button>
+            <button class="chip" type="button" data-ratio="1/1">1:1</button>
+            <button class="chip" type="button" data-ratio="16/9">16:9</button>
+          </div>
+        </div>
+
+        <div class="group-block">
+          <div class="group-label">الفلاتر</div>
+          <div id="filter-chips" class="chips-row">
+            <button class="chip active" type="button" data-filter="none">بدون</button>
+            <button class="chip" type="button" data-filter="auto">تلقائي</button>
+            <button class="chip" type="button" data-filter="warm">دافئ</button>
+            <button class="chip" type="button" data-filter="cool">بارد</button>
+            <button class="chip" type="button" data-filter="cinema">سينمائي</button>
+            <button class="chip" type="button" data-filter="vivid">حيوي</button>
+          </div>
+        </div>
+
+        <div class="trim-row">
+          <label>
+            البداية (ث):
+            <input id="trim-start" type="number" min="0" step="0.1" value="0" />
+          </label>
+          <label>
+            النهاية (ث):
+            <input id="trim-end" type="number" min="0" step="0.1" value="0" />
+          </label>
+          <button id="preview-trim-btn" class="btn-ghost" type="button">معاينة القص</button>
+        </div>
+
+        <div class="export-row">
+          <button id="export-btn" class="btn-primary" type="button">تصدير المقطع</button>
+          <p id="export-status" class="status-text"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="my-exports-panel" class="panel">
+      <div class="panel-head">
+        <h2>مقاطعي المحفوظة</h2>
+        <span class="source-badge" id="exports-count">0</span>
+      </div>
+      <div id="my-exports-list" style="display:grid;gap:10px;"></div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

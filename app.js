@@ -8,7 +8,123 @@ const DB_NAME = "a_studio_vault_db_v1";
 const DB_STORE = "clips";
 const MAX_SAVED_CLIPS = 30;
 
-// ---------- IndexedDB لحفظ المقاطع فعلياً بعد التحديث ----------
+// ---------- إعداد Supabase (الوضع الهجين) ----------
+const SUPABASE_URL = "https://tzitmvtlldyouhpaeqtp.supabase.co";
+const SUPABASE_KEY = "sb_publishable_rl-tQkpACZrnknwuHCiwWg_kF-K2lcD";
+const CLIPS_BUCKET = "user-clips";
+
+const supabaseClient = window.supabase?.createClient
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+  : null;
+
+let currentUser = null;
+let isSignupMode = false;
+
+const authStatusEl = document.getElementById("auth-status");
+const openAuthBtn = document.getElementById("open-auth-btn");
+const logoutBtn = document.getElementById("logout-btn");
+const authModal = document.getElementById("auth-modal");
+const authForm = document.getElementById("auth-form");
+const authModalTitle = document.getElementById("auth-modal-title");
+const authSubmitBtn = document.getElementById("auth-submit-btn");
+const authToggleModeBtn = document.getElementById("auth-toggle-mode-btn");
+const authCloseBtn = document.getElementById("auth-close-btn");
+const authErrorEl = document.getElementById("auth-error");
+
+function updateAuthUI() {
+  if (!authStatusEl) return;
+  if (currentUser) {
+    authStatusEl.textContent = `سحابي: ${currentUser.email}`;
+    openAuthBtn?.classList.add("hidden");
+    logoutBtn?.classList.remove("hidden");
+  } else {
+    authStatusEl.textContent = "وضع الضيف (محلي)";
+    openAuthBtn?.classList.remove("hidden");
+    logoutBtn?.classList.add("hidden");
+  }
+}
+
+async function initSupabaseAuth() {
+  if (!supabaseClient) {
+    updateAuthUI();
+    return;
+  }
+
+  try {
+    const { data } = await supabaseClient.auth.getSession();
+    currentUser = data?.session?.user ?? null;
+  } catch {
+    currentUser = null;
+  }
+  updateAuthUI();
+
+  supabaseClient.auth.onAuthStateChange(async (_event, session) => {
+    currentUser = session?.user ?? null;
+    updateAuthUI();
+    await loadSavedExports();
+  });
+}
+
+openAuthBtn?.addEventListener("click", () => {
+  if (authErrorEl) authErrorEl.textContent = "";
+  authModal?.showModal();
+});
+
+authCloseBtn?.addEventListener("click", () => authModal?.close());
+
+authToggleModeBtn?.addEventListener("click", () => {
+  isSignupMode = !isSignupMode;
+  if (authModalTitle) {
+    authModalTitle.textContent = isSignupMode
+      ? "إنشاء حساب في A Studio"
+      : "تسجيل الدخول إلى A Studio";
+  }
+  if (authSubmitBtn) {
+    authSubmitBtn.textContent = isSignupMode ? "إنشاء حساب" : "دخول";
+  }
+  if (authToggleModeBtn) {
+    authToggleModeBtn.textContent = isSignupMode
+      ? "لدي حساب بالفعل"
+      : "إنشاء حساب جديد";
+  }
+});
+
+authForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!supabaseClient) {
+    if (authErrorEl) authErrorEl.textContent = "تعذر تحميل مكتبة Supabase.";
+    return;
+  }
+
+  if (authErrorEl) authErrorEl.textContent = "";
+  const email = document.getElementById("auth-email")?.value?.trim() || "";
+  const password = document.getElementById("auth-password")?.value || "";
+
+  const action = isSignupMode
+    ? supabaseClient.auth.signUp({ email, password })
+    : supabaseClient.auth.signInWithPassword({ email, password });
+
+  const { data, error } = await action;
+  if (error) {
+    if (authErrorEl) authErrorEl.textContent = error.message;
+    return;
+  }
+
+  authModal?.close();
+  authForm.reset();
+
+  if (isSignupMode && !data?.session && exportStatus) {
+    exportStatus.textContent =
+      "تم إنشاء الحساب. تحقق من بريدك الإلكتروني لتأكيد الحساب إذا كان التفعيل مفعلاً.";
+  }
+});
+
+logoutBtn?.addEventListener("click", async () => {
+  if (!supabaseClient) return;
+  await supabaseClient.auth.signOut();
+});
+
+// ---------- IndexedDB لحفظ المقاطع محلياً (للضيوف) ----------
 function openClipsDB() {
   return new Promise((resolve, reject) => {
     if (!("indexedDB" in window)) {
@@ -60,6 +176,93 @@ async function dbDeleteClip(id) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+// ---------- دوال التخزين السحابي (Supabase) ----------
+async function uploadClipToCloud(blob, filename, sourceLabel) {
+  if (!currentUser || !supabaseClient) {
+    throw new Error("غير مسجل الدخول");
+  }
+
+  const safeName = filename.replace(/[^\w.\-]/g, "_");
+  const storagePath = `${currentUser.id}/${Date.now()}-${safeName}`;
+
+  const { error: uploadError } = await supabaseClient.storage
+    .from(CLIPS_BUCKET)
+    .upload(storagePath, blob, {
+      contentType: blob.type || "video/mp4",
+      upsert: false,
+    });
+
+  if (uploadError) throw uploadError;
+
+  const { data, error: insertError } = await supabaseClient
+    .from("clips")
+    .insert({
+      user_id: currentUser.id,
+      filename,
+      source_label: sourceLabel,
+      storage_path: storagePath,
+    })
+    .select()
+    .single();
+
+  if (insertError) throw insertError;
+
+  const { data: signed } = await supabaseClient.storage
+    .from(CLIPS_BUCKET)
+    .createSignedUrl(storagePath, 3600);
+
+  return {
+    id: data.id,
+    storagePath,
+    isCloud: true,
+    blob: null,
+    url: signed?.signedUrl || "",
+    filename: data.filename,
+    sourceLabel: data.source_label || sourceLabel,
+    timestamp: new Date(data.created_at || Date.now()).getTime(),
+  };
+}
+
+async function fetchCloudClips() {
+  if (!currentUser || !supabaseClient) return [];
+
+  const { data, error } = await supabaseClient
+    .from("clips")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(MAX_SAVED_CLIPS);
+
+  if (error) throw error;
+
+  return await Promise.all(
+    (data || []).map(async (row) => {
+      const { data: signed } = await supabaseClient.storage
+        .from(CLIPS_BUCKET)
+        .createSignedUrl(row.storage_path, 3600);
+
+      return {
+        id: row.id,
+        storagePath: row.storage_path,
+        isCloud: true,
+        blob: null,
+        url: signed?.signedUrl || "",
+        filename: row.filename || "a-studio-video.mp4",
+        sourceLabel: row.source_label || "سحابي",
+        timestamp: new Date(row.created_at || Date.now()).getTime(),
+      };
+    })
+  );
+}
+
+async function deleteCloudClip(item) {
+  if (!currentUser || !supabaseClient) return;
+  if (item.storagePath) {
+    await supabaseClient.storage.from(CLIPS_BUCKET).remove([item.storagePath]);
+  }
+  const { error } = await supabaseClient.from("clips").delete().eq("id", item.id);
+  if (error) throw error;
 }
 
 function switchTab(target) {
@@ -160,7 +363,7 @@ sendToStudioBtn?.addEventListener("click", () => {
   switchTab("studio");
 });
 
-// ---------- خانة مقاطعي (الجلب + التصدير) ----------
+// ---------- خانة مقاطعي (سحابي للمسجلين + محلي للضيوف) ----------
 let exportsBox = document.getElementById("my-exports-panel");
 let exportsList = document.getElementById("my-exports-list");
 let sessionExports = [];
@@ -178,7 +381,7 @@ function ensureExportsPanel() {
   exportsBox.style.marginTop = "16px";
   exportsBox.innerHTML = `
     <div class="panel-head">
-      <h2>مقاطعي (جاهزة للحفظ في الاستوديو)</h2>
+      <h2>مقاطعي المحفوظة</h2>
       <span class="source-badge" id="exports-count">0</span>
     </div>
     <div id="my-exports-list" style="display:grid;gap:10px;"></div>
@@ -201,6 +404,19 @@ function revokeExportUrls() {
 async function loadSavedExports() {
   ensureExportsPanel();
   revokeExportUrls();
+
+  if (currentUser && supabaseClient) {
+    try {
+      sessionExports = await fetchCloudClips();
+      renderExportsVault();
+      return;
+    } catch {
+      if (exportStatus) {
+        exportStatus.textContent = "تعذر تحميل المقاطع السحابية؛ تم عرض المقاطع المحلية.";
+      }
+    }
+  }
+
   try {
     const records = await dbGetAllClips();
     sessionExports = records
@@ -212,6 +428,7 @@ async function loadSavedExports() {
         filename: r.filename || "a-studio-video.mp4",
         sourceLabel: r.sourceLabel || "تصدير محلي",
         timestamp: r.timestamp || Date.now(),
+        isCloud: false,
       }));
   } catch {
     sessionExports = [];
@@ -219,11 +436,17 @@ async function loadSavedExports() {
   renderExportsVault();
 }
 
-async function saveBlobToIosGallery(blob, filename) {
+async function saveBlobToIosGallery(blobOrUrl, filename) {
   if (isSharingExport) return "busy";
   isSharingExport = true;
 
   try {
+    let blob = blobOrUrl;
+    if (typeof blobOrUrl === "string") {
+      const res = await fetch(blobOrUrl);
+      blob = await res.blob();
+    }
+
     const isWebm = (blob.type || filename).toLowerCase().includes("webm");
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
 
@@ -268,10 +491,23 @@ async function addToExportsVault(blob, filename, sourceLabel = "تصدير مح�
   ensureExportsPanel();
   if (!exportsList) return;
 
+  if (currentUser && supabaseClient) {
+    try {
+      const cloudItem = await uploadClipToCloud(blob, filename, sourceLabel);
+      sessionExports.unshift(cloudItem);
+      renderExportsVault();
+      return;
+    } catch (err) {
+      if (exportStatus) {
+        exportStatus.textContent = `تعذر الرفع السحابي (${err?.message || "خطأ"})؛ تم الحفظ محلياً.`;
+      }
+    }
+  }
+
   const id = Date.now() + "_" + Math.random().toString(36).substring(2, 7);
   const timestamp = Date.now();
   const url = URL.createObjectURL(blob);
-  const item = { id, blob, url, filename, sourceLabel, timestamp };
+  const item = { id, blob, url, filename, sourceLabel, timestamp, isCloud: false };
 
   sessionExports.unshift(item);
 
@@ -300,13 +536,27 @@ async function addToExportsVault(blob, filename, sourceLabel = "تصدير مح�
 
 async function removeClipFromVault(id) {
   const target = sessionExports.find((x) => x.id === id);
-  if (target?.url?.startsWith("blob:")) {
+  if (!target) return;
+
+  if (target.isCloud && currentUser && supabaseClient) {
     try {
-      URL.revokeObjectURL(target.url);
-    } catch {}
+      await deleteCloudClip(target);
+    } catch (err) {
+      if (exportStatus) {
+        exportStatus.textContent = `تعذر حذف المقطع من السحابة: ${err?.message || "خطأ"}`;
+      }
+      return;
+    }
+  } else {
+    if (target.url?.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(target.url);
+      } catch {}
+    }
+    await dbDeleteClip(id).catch(() => {});
   }
+
   sessionExports = sessionExports.filter((x) => x.id !== id);
-  await dbDeleteClip(id).catch(() => {});
   renderExportsVault();
 }
 
@@ -332,10 +582,11 @@ function renderExportsVault() {
     vid.playsInline = true;
     vid.style.cssText = "width:92px;height:140px;object-fit:cover;border-radius:10px;background:#000;";
 
+    const badgeText = item.isCloud ? "سحابي (معزول)" : "محلي";
     const meta = document.createElement("div");
     meta.innerHTML = `
       <div style="font-weight:700;">${item.filename}</div>
-      <div style="font-size:0.82rem;color:#a6b0bf;margin-top:4px;">${item.sourceLabel}</div>
+      <div style="font-size:0.82rem;color:#a6b0bf;margin-top:4px;">${item.sourceLabel} • ${badgeText}</div>
     `;
 
     info.append(vid, meta);
@@ -348,7 +599,8 @@ function renderExportsVault() {
     saveBtn.className = "btn-primary";
     saveBtn.textContent = "حفظ في الاستوديو";
     saveBtn.addEventListener("click", async () => {
-      const res = await saveBlobToIosGallery(item.blob, item.filename);
+      const target = item.blob || item.url;
+      const res = await saveBlobToIosGallery(target, item.filename);
       if (exportStatus) {
         if (res === "busy") return;
         exportStatus.textContent =
@@ -359,6 +611,30 @@ function renderExportsVault() {
               : "تم بدء تنزيل الملف على جهازك.";
       }
     });
+
+    if (!item.isCloud && item.blob && currentUser && supabaseClient) {
+      const syncBtn = document.createElement("button");
+      syncBtn.type = "button";
+      syncBtn.className = "btn-ghost";
+      syncBtn.textContent = "رفع للسحابة";
+      syncBtn.addEventListener("click", async () => {
+        syncBtn.disabled = true;
+        syncBtn.textContent = "جارٍ الرفع...";
+        try {
+          await uploadClipToCloud(item.blob, item.filename, item.sourceLabel);
+          await dbDeleteClip(item.id).catch(() => {});
+          await loadSavedExports();
+          if (exportStatus) exportStatus.textContent = "تمت مزامنة المقطع إلى السحابة.";
+        } catch (err) {
+          syncBtn.disabled = false;
+          syncBtn.textContent = "رفع للسحابة";
+          if (exportStatus) {
+            exportStatus.textContent = `فشل الرفع السحابي: ${err?.message || "خطأ"}`;
+          }
+        }
+      });
+      actions.append(syncBtn);
+    }
 
     const dlLink = document.createElement("a");
     dlLink.href = item.url;
@@ -925,7 +1201,8 @@ exportBtn?.addEventListener("click", async () => {
     const ext = usedMimeType.includes("mp4") ? "mp4" : "webm";
     const filename = `a-studio-edited.${ext}`;
     await addToExportsVault(blob, filename, "تصدير محلي");
-    setExportProgress(100, `تم التصدير وإضافته إلى خانة «مقاطعي» للحفظ في الاستوديو.${audioWarning}`);
+    const destText = currentUser ? "السحابة ومقاطعي المحفوظة" : "خانة «مقاطعي المحفوظة»";
+    setExportProgress(100, `تم التصدير وإضافته إلى ${destText}.${audioWarning}`);
   }
 
   cancelCurrentExport = () => {
@@ -1032,8 +1309,9 @@ exportBtn?.addEventListener("click", async () => {
   }
 });
 
-window.addEventListener("DOMContentLoaded", () => {
-  loadSavedExports();
+window.addEventListener("DOMContentLoaded", async () => {
+  await initSupabaseAuth();
+  await loadSavedExports();
 });
 
 if ("serviceWorker" in navigator) {

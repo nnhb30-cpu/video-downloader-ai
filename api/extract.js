@@ -61,15 +61,45 @@ export default async function handler(req, res) {
 
   const pickVideoUrl = (data) => {
     const candidates = [];
+
     const pushList = (arr) => {
       if (!Array.isArray(arr)) return;
       for (const item of arr) {
         if (!item) continue;
-        if (typeof item === "string") candidates.push(item);
-        else {
-          if (item.url) candidates.push(item.url);
-          if (item.download_url) candidates.push(item.download_url);
+        if (typeof item === "string") {
+          candidates.push({ url: item, score: 1, label: "auto" });
+          continue;
         }
+
+        const u = item.url || item.download_url;
+        if (!u) continue;
+
+        const quality = String(
+          item.quality || item.resolution || item.note || ""
+        ).toLowerCase();
+        const typeStr = String(item.type || item.mime || "").toLowerCase();
+        const isVideo = typeStr.includes("video") || u.includes(".mp4");
+
+        let score = isVideo ? 5 : 1;
+        if (
+          quality.includes("hd") ||
+          quality.includes("1080") ||
+          quality.includes("720")
+        ) {
+          score += 10;
+        }
+        if (quality.includes("no_watermark") || quality.includes("nowm")) {
+          score += 6;
+        }
+        if (quality.includes("watermark") && !quality.includes("no")) {
+          score -= 4;
+        }
+
+        candidates.push({
+          url: u,
+          score,
+          label: item.quality || item.resolution || (isVideo ? "HD/MP4" : "auto"),
+        });
       }
     };
 
@@ -78,23 +108,34 @@ export default async function handler(req, res) {
     pushList(data?.formats);
     pushList(data?.links);
 
-    for (const key of [
-      "no_watermark_url",
-      "play",
-      "hdplay",
-      "download_url",
-      "video_url",
-      "url",
-    ]) {
-      if (typeof data?.[key] === "string") candidates.push(data[key]);
-      if (typeof data?.data?.[key] === "string") candidates.push(data.data[key]);
+    const keyWeights = {
+      hdplay: 20,
+      no_watermark_url: 16,
+      play: 10,
+      download_url: 9,
+      video_url: 8,
+      url: 4,
+    };
+
+    for (const [key, weight] of Object.entries(keyWeights)) {
+      if (typeof data?.[key] === "string") {
+        candidates.push({ url: data[key], score: weight, label: key });
+      }
+      if (typeof data?.data?.[key] === "string") {
+        candidates.push({ url: data.data[key], score: weight, label: key });
+      }
     }
 
-    return (
-      candidates.find(
-        (u) => typeof u === "string" && /^https?:\/\//i.test(u) && !isPageUrl(u)
-      ) || null
-    );
+    const valid = candidates
+      .filter(
+        (c) =>
+          typeof c.url === "string" &&
+          /^https?:\/\//i.test(c.url) &&
+          !isPageUrl(c.url)
+      )
+      .sort((a, b) => b.score - a.score);
+
+    return valid[0] || null;
   };
 
   try {
@@ -124,15 +165,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const mediaUrl = pickVideoUrl(data);
-    if (!mediaUrl) {
+    const picked = pickVideoUrl(data);
+    if (!picked?.url) {
       return res.status(502).json({
         error: "المزوّد لم يرجع رابط ملف فيديو مباشر لهذا الرابط.",
       });
     }
 
     return res.status(200).json({
-      url: mediaUrl,
+      url: picked.url,
+      quality: picked.label,
       title: data?.title || data?.data?.title || "معاينة الفيديو",
       filename: "video.mp4",
     });

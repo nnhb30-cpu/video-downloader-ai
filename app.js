@@ -124,6 +124,7 @@ let isComparing = false;
 let trimActive = false;
 let activeObjectUrl = null;
 let isExporting = false;
+let loadedFromExtractor = false;
 
 function syncChipStates() {
   const showRatio = isComparing ? "original" : activeRatio;
@@ -137,7 +138,7 @@ function syncChipStates() {
   });
 
   if (autoEnhanceBtn) {
-    const autoOn = !isComparing && activeFilter === "auto";
+    const autoOn = !isComparing && activeFilter === "auto" && activeRatio === "9/16";
     autoEnhanceBtn.classList.toggle("is-active", autoOn);
     autoEnhanceBtn.textContent = autoOn
       ? "تم تفعيل التحسين التلقائي (9:16)"
@@ -193,7 +194,17 @@ function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
   }
   if (isObjectUrl) activeObjectUrl = src;
 
-  sourceBadge?.classList.toggle("hidden", !fromExtractor);
+  loadedFromExtractor = Boolean(fromExtractor && !isObjectUrl);
+  sourceBadge?.classList.toggle("hidden", !loadedFromExtractor);
+
+  localPreview.pause();
+  localPreview.removeAttribute("src");
+  if (loadedFromExtractor) {
+    localPreview.crossOrigin = "anonymous";
+  } else {
+    localPreview.removeAttribute("crossOrigin");
+  }
+
   localPreview.src = src;
   localPreview.load();
   resetEdits();
@@ -201,10 +212,11 @@ function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
 }
 
 localPreview?.addEventListener("loadedmetadata", () => {
+  const dur = Number(localPreview.duration || 0);
   if (trimStartInput) trimStartInput.value = "0";
   if (trimEndInput) {
-    trimEndInput.value = Number(localPreview.duration || 0).toFixed(1);
-    trimEndInput.max = Number(localPreview.duration || 0).toFixed(1);
+    trimEndInput.value = dur ? dur.toFixed(1) : "0";
+    trimEndInput.max = dur ? dur.toFixed(1) : "0";
   }
 });
 
@@ -312,6 +324,21 @@ function getSupportedMimeType() {
   return candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
 }
 
+function createRecorder(stream, preferredMimeType) {
+  if (preferredMimeType) {
+    try {
+      return {
+        recorder: new MediaRecorder(stream, { mimeType: preferredMimeType }),
+        mimeType: preferredMimeType,
+      };
+    } catch {
+      // fallback below
+    }
+  }
+  const recorder = new MediaRecorder(stream);
+  return { recorder, mimeType: recorder.mimeType || "video/webm" };
+}
+
 exportBtn?.addEventListener("click", async () => {
   if (isExporting || !localPreview?.src) return;
 
@@ -331,9 +358,12 @@ exportBtn?.addEventListener("click", async () => {
     return;
   }
 
+  const duration = Number(localPreview.duration || 0);
   const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-  const rawEnd = parseFloat(trimEndInput?.value || "0") || localPreview.duration;
-  const end = Math.min(localPreview.duration || rawEnd, Math.max(start + 0.2, rawEnd));
+  const rawEnd = parseFloat(trimEndInput?.value || "0") || duration;
+  const end = duration
+    ? Math.min(duration, Math.max(start + 0.2, rawEnd))
+    : Math.max(start + 0.2, rawEnd);
 
   const { w, h } = getCanvasSize(vw, vh, activeRatio);
   const canvas = document.createElement("canvas");
@@ -341,7 +371,13 @@ exportBtn?.addEventListener("click", async () => {
   canvas.height = h;
   const ctx = canvas.getContext("2d");
 
-  const mimeType = getSupportedMimeType();
+  if (typeof canvas.captureStream !== "function") {
+    if (exportStatus) {
+      exportStatus.textContent = "متصفحك لا يدعم التقاط إطارات Canvas للتصدير.";
+    }
+    return;
+  }
+
   const canvasStream = canvas.captureStream(30);
 
   let audioTracks = [];
@@ -360,11 +396,11 @@ exportBtn?.addEventListener("click", async () => {
   ]);
 
   let recorder;
+  let usedMimeType = "";
   try {
-    recorder = new MediaRecorder(
-      combinedStream,
-      mimeType ? { mimeType } : undefined
-    );
+    const created = createRecorder(combinedStream, getSupportedMimeType());
+    recorder = created.recorder;
+    usedMimeType = created.mimeType;
   } catch {
     if (exportStatus) {
       exportStatus.textContent =
@@ -374,19 +410,65 @@ exportBtn?.addEventListener("click", async () => {
   }
 
   const chunks = [];
+  let finalized = false;
+  let rafId = null;
+
+  function finishExport(errorMsg = "") {
+    if (finalized) return;
+    finalized = true;
+    if (rafId) cancelAnimationFrame(rafId);
+
+    isExporting = false;
+    if (exportBtn) exportBtn.disabled = false;
+
+    const blob = new Blob(chunks, { type: usedMimeType || "video/webm" });
+    if (errorMsg || blob.size === 0) {
+      if (exportStatus) {
+        exportStatus.textContent =
+          errorMsg ||
+          "خرج الملف فارغاً (0 بايت)؛ غالباً بسبب قيود CORS على الرابط الخارجي. نزّل الفيديو ثم ارفعه في الاستوديو المحلي.";
+      }
+      return;
+    }
+
+    const ext = usedMimeType.includes("mp4") ? "mp4" : "webm";
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = downloadUrl;
+    a.download = `abdulelah-studio-edited.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 5000);
+
+    if (exportStatus) {
+      exportStatus.textContent = "تم التصدير والتحميل محلياً بنجاح.";
+    }
+  }
+
   recorder.ondataavailable = (ev) => {
     if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  recorder.onerror = () => {
+    finishExport(
+      "حدث خطأ أثناء التسجيل المحلي؛ جرّب رفع ملف فيديو من جهازك مباشرة."
+    );
+  };
+
+  recorder.onstop = () => {
+    finishExport();
   };
 
   isExporting = true;
   isComparing = false;
   trimActive = false;
+  applyVisuals();
+
   if (exportBtn) exportBtn.disabled = true;
   if (exportStatus) {
     exportStatus.textContent = "جارٍ التصدير المحلي... يرجى الانتظار وعدم إغلاق الصفحة.";
   }
-
-  let rafId = null;
 
   function drawFrame() {
     ctx.save();
@@ -409,7 +491,18 @@ exportBtn?.addEventListener("click", async () => {
   }
 
   function loop() {
-    drawFrame();
+    if (!isExporting || finalized) return;
+    try {
+      drawFrame();
+    } catch {
+      localPreview.pause();
+      if (recorder.state !== "inactive") recorder.stop();
+      finishExport(
+        "تعذر قراءة إطارات الفيديو للـ Canvas بسبب قيود CORS. نزّل الفيديو ثم ارفعه محلياً."
+      );
+      return;
+    }
+
     if (localPreview.currentTime >= end || localPreview.ended) {
       localPreview.pause();
       if (recorder.state !== "inactive") recorder.stop();
@@ -418,42 +511,27 @@ exportBtn?.addEventListener("click", async () => {
     rafId = requestAnimationFrame(loop);
   }
 
-  recorder.onstop = () => {
-    if (rafId) cancelAnimationFrame(rafId);
-    const blob = new Blob(chunks, { type: mimeType || "video/webm" });
-    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-    const downloadUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = downloadUrl;
-    a.download = `abdulelah-studio-edited.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(downloadUrl), 5000);
-
-    isExporting = false;
-    if (exportBtn) exportBtn.disabled = false;
-    if (exportStatus) exportStatus.textContent = "تم التصدير والتحميل محلياً بنجاح.";
-  };
-
   try {
-    localPreview.currentTime = start;
-    await new Promise((resolve) => {
-      localPreview.addEventListener("seeked", resolve, { once: true });
-    });
+    if (Math.abs(localPreview.currentTime - start) > 0.05) {
+      localPreview.currentTime = start;
+      await new Promise((resolve) => {
+        const onSeeked = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(resolve, 1500);
+        localPreview.addEventListener("seeked", onSeeked, { once: true });
+      });
+    }
     localPreview.playbackRate = speeds[speedIndex];
     recorder.start(250);
     await localPreview.play();
     loop();
   } catch {
-    if (rafId) cancelAnimationFrame(rafId);
     if (recorder.state !== "inactive") recorder.stop();
-    isExporting = false;
-    if (exportBtn) exportBtn.disabled = false;
-    if (exportStatus) {
-      exportStatus.textContent =
-        "تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي.";
-    }
+    finishExport(
+      "تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي."
+    );
   }
 });
 

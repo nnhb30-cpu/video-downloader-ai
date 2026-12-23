@@ -3,6 +3,65 @@ const tabStudio = document.getElementById("tab-studio");
 const panelDownloader = document.getElementById("panel-downloader");
 const panelStudio = document.getElementById("panel-studio");
 
+const STORAGE_KEY = "a_studio_prefs_v1";
+const DB_NAME = "a_studio_vault_db_v1";
+const DB_STORE = "clips";
+const MAX_SAVED_CLIPS = 30;
+
+// ---------- IndexedDB لحفظ المقاطع فعلياً بعد التحديث ----------
+function openClipsDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) {
+      reject(new Error("IndexedDB غير مدعوم"));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DB_STORE)) {
+        const store = db.createObjectStore(DB_STORE, { keyPath: "id" });
+        store.createIndex("timestamp", "timestamp", { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbPutClip(record) {
+  const db = await openClipsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function dbGetAllClips() {
+  const db = await openClipsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).getAll();
+    req.onsuccess = () => {
+      const list = Array.isArray(req.result) ? req.result : [];
+      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      resolve(list);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbDeleteClip(id) {
+  const db = await openClipsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 function switchTab(target) {
   const isDownloader = target === "downloader";
   tabDownloader?.classList.toggle("active", isDownloader);
@@ -85,7 +144,7 @@ form?.addEventListener("submit", async (e) => {
       const blobRes = await fetch(videoUrl);
       if (blobRes.ok) {
         const blob = await blobRes.blob();
-        if (blob.size > 0) addToExportsVault(blob, filename, "جلب من رابط");
+        if (blob.size > 0) await addToExportsVault(blob, filename, "جلب من رابط");
       }
     } catch {
       // يظل التنزيل المباشر متاحاً عبر الرابط
@@ -104,11 +163,14 @@ sendToStudioBtn?.addEventListener("click", () => {
 // ---------- خانة مقاطعي (الجلب + التصدير) ----------
 let exportsBox = document.getElementById("my-exports-panel");
 let exportsList = document.getElementById("my-exports-list");
-const sessionExports = [];
+let sessionExports = [];
 let isSharingExport = false;
 
 function ensureExportsPanel() {
-  if (exportsBox || !panelStudio) return;
+  if (exportsBox || !panelStudio) {
+    exportsList = document.getElementById("my-exports-list");
+    return;
+  }
 
   exportsBox = document.createElement("section");
   exportsBox.id = "my-exports-panel";
@@ -124,6 +186,37 @@ function ensureExportsPanel() {
 
   panelStudio.insertAdjacentElement("afterend", exportsBox);
   exportsList = document.getElementById("my-exports-list");
+}
+
+function revokeExportUrls() {
+  sessionExports.forEach((item) => {
+    if (item.url?.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(item.url);
+      } catch {}
+    }
+  });
+}
+
+async function loadSavedExports() {
+  ensureExportsPanel();
+  revokeExportUrls();
+  try {
+    const records = await dbGetAllClips();
+    sessionExports = records
+      .filter((r) => r && r.blob instanceof Blob)
+      .map((r) => ({
+        id: r.id,
+        blob: r.blob,
+        url: URL.createObjectURL(r.blob),
+        filename: r.filename || "a-studio-video.mp4",
+        sourceLabel: r.sourceLabel || "تصدير محلي",
+        timestamp: r.timestamp || Date.now(),
+      }));
+  } catch {
+    sessionExports = [];
+  }
+  renderExportsVault();
 }
 
 async function saveBlobToIosGallery(blob, filename) {
@@ -171,23 +264,59 @@ async function saveBlobToIosGallery(blob, filename) {
   }
 }
 
-function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
+async function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
   ensureExportsPanel();
   if (!exportsList) return;
 
+  const id = Date.now() + "_" + Math.random().toString(36).substring(2, 7);
+  const timestamp = Date.now();
   const url = URL.createObjectURL(blob);
-  const item = { id: Date.now() + Math.random(), blob, url, filename, sourceLabel };
+  const item = { id, blob, url, filename, sourceLabel, timestamp };
+
   sessionExports.unshift(item);
 
-  const countEl = document.getElementById("exports-count");
-  if (countEl) countEl.textContent = String(sessionExports.length);
+  try {
+    await dbPutClip({ id, blob, filename, sourceLabel, timestamp });
+    if (sessionExports.length > MAX_SAVED_CLIPS) {
+      const overflow = sessionExports.splice(MAX_SAVED_CLIPS);
+      for (const oldItem of overflow) {
+        if (oldItem.url?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(oldItem.url);
+          } catch {}
+        }
+        await dbDeleteClip(oldItem.id).catch(() => {});
+      }
+    }
+  } catch {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "تمت إضافة المقطع للجلسة الحالية، لكن تعذر حفظه في قاعدة المتصفح (قد تكون المساحة ممتلئة).";
+    }
+  }
 
   renderExportsVault();
 }
 
+async function removeClipFromVault(id) {
+  const target = sessionExports.find((x) => x.id === id);
+  if (target?.url?.startsWith("blob:")) {
+    try {
+      URL.revokeObjectURL(target.url);
+    } catch {}
+  }
+  sessionExports = sessionExports.filter((x) => x.id !== id);
+  await dbDeleteClip(id).catch(() => {});
+  renderExportsVault();
+}
+
 function renderExportsVault() {
+  ensureExportsPanel();
   if (!exportsList) return;
   exportsList.innerHTML = "";
+
+  const countEl = document.getElementById("exports-count");
+  if (countEl) countEl.textContent = String(sessionExports.length);
 
   sessionExports.forEach((item) => {
     const card = document.createElement("div");
@@ -237,7 +366,16 @@ function renderExportsVault() {
     dlLink.className = "btn-ghost";
     dlLink.textContent = "تنزيل";
 
-    actions.append(saveBtn, dlLink);
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-ghost";
+    delBtn.textContent = "حذف";
+    delBtn.style.cssText = "border-color:rgba(255,90,90,0.45);color:#ff9e9e;";
+    delBtn.addEventListener("click", () => {
+      removeClipFromVault(item.id);
+    });
+
+    actions.append(saveBtn, dlLink, delBtn);
     card.append(info, actions);
     exportsList.appendChild(card);
   });
@@ -262,8 +400,6 @@ const compareBtn = document.getElementById("compare-btn");
 const exportBtn = document.getElementById("export-btn");
 const exportStatus = document.getElementById("export-status");
 const resetBtn = document.getElementById("reset-btn");
-
-const STORAGE_KEY = "a_studio_prefs_v1";
 
 const FILTERS = {
   none: "none",
@@ -760,7 +896,7 @@ exportBtn?.addEventListener("click", async () => {
     capturedStream?.getTracks().forEach((t) => t.stop());
   }
 
-  function finishExport(errorMsg = "") {
+  async function finishExport(errorMsg = "") {
     if (finalized) return;
     finalized = true;
     if (rafId) cancelAnimationFrame(rafId);
@@ -788,7 +924,7 @@ exportBtn?.addEventListener("click", async () => {
 
     const ext = usedMimeType.includes("mp4") ? "mp4" : "webm";
     const filename = `a-studio-edited.${ext}`;
-    addToExportsVault(blob, filename, "تصدير محلي");
+    await addToExportsVault(blob, filename, "تصدير محلي");
     setExportProgress(100, `تم التصدير وإضافته إلى خانة «مقاطعي» للحفظ في الاستوديو.${audioWarning}`);
   }
 
@@ -894,6 +1030,10 @@ exportBtn?.addEventListener("click", async () => {
     if (recorder.state !== "inactive") recorder.stop();
     finishExport("تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي.");
   }
+});
+
+window.addEventListener("DOMContentLoaded", () => {
+  loadSavedExports();
 });
 
 if ("serviceWorker" in navigator) {

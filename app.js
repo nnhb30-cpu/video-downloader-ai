@@ -452,4 +452,11 @@ exportBtn?.addEventListener("click", async () => {
     if (exportBtn) exportBtn.disabled = false;
     if (exportStatus) {
       exportStatus.textContent =
-        "تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو
+        "تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي.";
+    }
+  }
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}

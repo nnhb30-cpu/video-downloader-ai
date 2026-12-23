@@ -101,6 +101,8 @@ const trimStartInput = document.getElementById("trim-start");
 const trimEndInput = document.getElementById("trim-end");
 const previewTrimBtn = document.getElementById("preview-trim-btn");
 const compareBtn = document.getElementById("compare-btn");
+const exportBtn = document.getElementById("export-btn");
+const exportStatus = document.getElementById("export-status");
 const resetBtn = document.getElementById("reset-btn");
 
 const FILTERS = {
@@ -121,6 +123,27 @@ let activeRatio = "original";
 let isComparing = false;
 let trimActive = false;
 let activeObjectUrl = null;
+let isExporting = false;
+
+function syncChipStates() {
+  const showRatio = isComparing ? "original" : activeRatio;
+  const showFilter = isComparing ? "none" : activeFilter;
+
+  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.ratio === showRatio);
+  });
+  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.filter === showFilter);
+  });
+
+  if (autoEnhanceBtn) {
+    const autoOn = !isComparing && activeFilter === "auto";
+    autoEnhanceBtn.classList.toggle("is-active", autoOn);
+    autoEnhanceBtn.textContent = autoOn
+      ? "تم تفعيل التحسين التلقائي (9:16)"
+      : "✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)";
+  }
+}
 
 function applyVisuals() {
   if (!localPreview) return;
@@ -128,6 +151,7 @@ function applyVisuals() {
     localPreview.style.transform = "none";
     localPreview.style.filter = "none";
     if (previewShell) previewShell.style.aspectRatio = "auto";
+    syncChipStates();
     return;
   }
   const scaleX = flipped ? -1 : 1;
@@ -137,6 +161,7 @@ function applyVisuals() {
     previewShell.style.aspectRatio =
       activeRatio === "original" ? "auto" : activeRatio;
   }
+  syncChipStates();
 }
 
 function resetEdits() {
@@ -155,13 +180,7 @@ function resetEdits() {
   if (speedBtn) speedBtn.textContent = "السرعة: 1x";
   if (muteBtn) muteBtn.textContent = "كتم الصوت";
   if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-
-  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.ratio === "original");
-  });
-  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.filter === "none");
-  });
+  if (exportStatus) exportStatus.textContent = "";
 
   applyVisuals();
 }
@@ -211,15 +230,7 @@ autoEnhanceBtn?.addEventListener("click", () => {
   isComparing = false;
   activeFilter = "auto";
   activeRatio = "9/16";
-
-  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
-    c.classList.remove("active");
-  });
-  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.ratio === "9/16");
-  });
   if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-
   applyVisuals();
 });
 
@@ -249,10 +260,8 @@ speedBtn?.addEventListener("click", () => {
 
 document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
   chip.addEventListener("click", () => {
-    document
-      .querySelectorAll("#ratio-chips .chip")
-      .forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
+    isComparing = false;
+    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
     activeRatio = chip.dataset.ratio || "original";
     applyVisuals();
   });
@@ -260,10 +269,8 @@ document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
 
 document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
   chip.addEventListener("click", () => {
-    document
-      .querySelectorAll("#filter-chips .chip")
-      .forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
+    isComparing = false;
+    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
     activeFilter = chip.dataset.filter || "none";
     applyVisuals();
   });
@@ -279,12 +286,170 @@ previewTrimBtn?.addEventListener("click", () => {
 
 compareBtn?.addEventListener("click", () => {
   isComparing = !isComparing;
-  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
+  compareBtn.textContent = isComparing
+    ? "العودة بعد التعديل"
+    : "مقارنة قبل التعديل";
   applyVisuals();
 });
 
 resetBtn?.addEventListener("click", resetEdits);
 
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+// ---------- التصدير المحلي (Canvas + MediaRecorder) ----------
+function getCanvasSize(vw, vh, ratio) {
+  if (ratio === "9/16") return { w: 720, h: 1280 };
+  if (ratio === "1/1") return { w: 720, h: 720 };
+  if (ratio === "16/9") return { w: 1280, h: 720 };
+  return { w: vw || 720, h: vh || 1280 };
 }
+
+function getSupportedMimeType() {
+  const candidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+    "video/mp4",
+  ];
+  return candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+}
+
+exportBtn?.addEventListener("click", async () => {
+  if (isExporting || !localPreview?.src) return;
+
+  if (!("MediaRecorder" in window)) {
+    if (exportStatus) {
+      exportStatus.textContent = "متصفحك لا يدعم التصدير المباشر عبر MediaRecorder.";
+    }
+    return;
+  }
+
+  const vw = localPreview.videoWidth;
+  const vh = localPreview.videoHeight;
+  if (!vw || !vh) {
+    if (exportStatus) {
+      exportStatus.textContent = "انتظر حتى يكتمل تحميل الفيديو ثم أعد المحاولة.";
+    }
+    return;
+  }
+
+  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+  const rawEnd = parseFloat(trimEndInput?.value || "0") || localPreview.duration;
+  const end = Math.min(localPreview.duration || rawEnd, Math.max(start + 0.2, rawEnd));
+
+  const { w, h } = getCanvasSize(vw, vh, activeRatio);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+
+  const mimeType = getSupportedMimeType();
+  const canvasStream = canvas.captureStream(30);
+
+  let audioTracks = [];
+  if (!localPreview.muted && typeof localPreview.captureStream === "function") {
+    try {
+      const videoStream = localPreview.captureStream();
+      audioTracks = videoStream.getAudioTracks();
+    } catch {
+      audioTracks = [];
+    }
+  }
+
+  const combinedStream = new MediaStream([
+    ...canvasStream.getVideoTracks(),
+    ...audioTracks,
+  ]);
+
+  let recorder;
+  try {
+    recorder = new MediaRecorder(
+      combinedStream,
+      mimeType ? { mimeType } : undefined
+    );
+  } catch {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "تعذر تصدير هذا الرابط مباشرة بسبب قيود CORS. نزّل الفيديو ثم ارفعه في الاستوديو المحلي.";
+    }
+    return;
+  }
+
+  const chunks = [];
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  isExporting = true;
+  isComparing = false;
+  trimActive = false;
+  if (exportBtn) exportBtn.disabled = true;
+  if (exportStatus) {
+    exportStatus.textContent = "جارٍ التصدير المحلي... يرجى الانتظار وعدم إغلاق الصفحة.";
+  }
+
+  let rafId = null;
+
+  function drawFrame() {
+    ctx.save();
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, w, h);
+    ctx.filter = FILTERS[activeFilter] || "none";
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.scale(flipped ? -1 : 1, 1);
+
+    const rot90 = rotation % 180 !== 0;
+    const targetW = rot90 ? h : w;
+    const targetH = rot90 ? w : h;
+    const scale = Math.min(targetW / vw, targetH / vh);
+    const dw = vw * scale;
+    const dh = vh * scale;
+
+    ctx.drawImage(localPreview, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+  }
+
+  function loop() {
+    drawFrame();
+    if (localPreview.currentTime >= end || localPreview.ended) {
+      localPreview.pause();
+      if (recorder.state !== "inactive") recorder.stop();
+      return;
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+
+  recorder.onstop = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = downloadUrl;
+    a.download = `abdulelah-studio-edited.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 5000);
+
+    isExporting = false;
+    if (exportBtn) exportBtn.disabled = false;
+    if (exportStatus) exportStatus.textContent = "تم التصدير والتحميل محلياً بنجاح.";
+  };
+
+  try {
+    localPreview.currentTime = start;
+    await new Promise((resolve) => {
+      localPreview.addEventListener("seeked", resolve, { once: true });
+    });
+    localPreview.playbackRate = speeds[speedIndex];
+    recorder.start(250);
+    await localPreview.play();
+    loop();
+  } catch {
+    if (rafId) cancelAnimationFrame(rafId);
+    if (recorder.state !== "inactive") recorder.stop();
+    isExporting = false;
+    if (exportBtn) exportBtn.disabled = false;
+    if (exportStatus) {
+      exportStatus.textContent =
+        "تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو

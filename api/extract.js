@@ -45,6 +45,58 @@ export default async function handler(req, res) {
   }
   endpoint.searchParams.set("url", targetUrl);
 
+  const isPageUrl = (u) => {
+    try {
+      const parsed = new URL(u);
+      const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+      if (u === targetUrl) return true;
+      if (["tiktok.com", "vm.tiktok.com", "vt.tiktok.com"].includes(host)) {
+        return !parsed.pathname.includes("/video/") || !u.includes("mime_type");
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const pickVideoUrl = (data) => {
+    const candidates = [];
+    const pushList = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        if (!item) continue;
+        if (typeof item === "string") candidates.push(item);
+        else {
+          if (item.url) candidates.push(item.url);
+          if (item.download_url) candidates.push(item.download_url);
+        }
+      }
+    };
+
+    pushList(data?.medias);
+    pushList(data?.data?.medias);
+    pushList(data?.formats);
+    pushList(data?.links);
+
+    for (const key of [
+      "no_watermark_url",
+      "play",
+      "hdplay",
+      "download_url",
+      "video_url",
+      "url",
+    ]) {
+      if (typeof data?.[key] === "string") candidates.push(data[key]);
+      if (typeof data?.data?.[key] === "string") candidates.push(data.data[key]);
+    }
+
+    return (
+      candidates.find(
+        (u) => typeof u === "string" && /^https?:\/\//i.test(u) && !isPageUrl(u)
+      ) || null
+    );
+  };
+
   try {
     const upstream = await fetch(endpoint.toString(), {
       method: "GET",
@@ -72,18 +124,18 @@ export default async function handler(req, res) {
       });
     }
 
-    const mediaUrl =
-      data?.url ||
-      data?.download_url ||
-      data?.medias?.[0]?.url ||
-      data?.data?.url ||
-      null;
-
+    const mediaUrl = pickVideoUrl(data);
     if (!mediaUrl) {
-      return res.status(502).json({ error: "لم يرجع المزوّد رابط فيديو صالح." });
+      return res.status(502).json({
+        error: "المزوّد لم يرجع رابط ملف فيديو مباشر لهذا الرابط.",
+      });
     }
 
-    return res.status(200).json({ url: mediaUrl, filename: "video.mp4" });
+    return res.status(200).json({
+      url: mediaUrl,
+      title: data?.title || data?.data?.title || "معاينة الفيديو",
+      filename: "video.mp4",
+    });
   } catch (err) {
     console.error("extract error:", err);
     return res.status(502).json({ error: "تعذّر الاتصال بمزوّد الاستخراج." });

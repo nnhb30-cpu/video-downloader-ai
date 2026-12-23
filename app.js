@@ -151,6 +151,7 @@ function applyVisuals() {
   if (isComparing) {
     localPreview.style.transform = "none";
     localPreview.style.filter = "none";
+    localPreview.style.objectFit = "contain";
     if (previewShell) previewShell.style.aspectRatio = "auto";
     syncChipStates();
     return;
@@ -158,6 +159,7 @@ function applyVisuals() {
   const scaleX = flipped ? -1 : 1;
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
   localPreview.style.filter = FILTERS[activeFilter] || "none";
+  localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
   if (previewShell) {
     previewShell.style.aspectRatio =
       activeRatio === "original" ? "auto" : activeRatio;
@@ -486,7 +488,10 @@ exportBtn?.addEventListener("click", async () => {
     const rot90 = rotation % 180 !== 0;
     const targetW = rot90 ? h : w;
     const targetH = rot90 ? w : h;
-    const scale = Math.min(targetW / vw, targetH / vh);
+    const scale =
+      activeRatio === "original"
+        ? Math.min(targetW / vw, targetH / vh)
+        : Math.max(targetW / vw, targetH / vh);
     const dw = vw * scale;
     const dh = vh * scale;
 

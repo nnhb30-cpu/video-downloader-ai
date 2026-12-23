@@ -19,21 +19,31 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "الرابط مطلوب." });
   }
 
-  const apiUrl = (process.env.EXTRACTOR_API_URL || "").trim();
-  const apiHost = (process.env.RAPIDAPI_HOST || "").trim();
-  const apiKey = (process.env.RAPIDAPI_KEY || "").trim();
+  const DEFAULT_API_URL =
+    "https://download-all-in-one-pro.p.rapidapi.com/v1/social/autolink";
+  const DEFAULT_API_HOST = "download-all-in-one-pro.p.rapidapi.com";
 
-  if (!apiUrl || !apiHost || !apiKey) {
-    return res.status(500).json({ error: "إعدادات مزوّد الاستخراج غير مكتملة." });
+  const rawApiUrl = (process.env.EXTRACTOR_API_URL || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const apiHost =
+    (process.env.RAPIDAPI_HOST || "").trim().replace(/^["']|["']$/g, "") ||
+    DEFAULT_API_HOST;
+  const apiKey = (process.env.RAPIDAPI_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+
+  if (!apiKey) {
+    return res.status(500).json({ error: "مفتاح RAPIDAPI_KEY غير مضبوط." });
   }
 
   let endpoint;
   try {
-    endpoint = new URL(apiUrl);
-    endpoint.searchParams.set("url", targetUrl);
+    endpoint = new URL(rawApiUrl || DEFAULT_API_URL);
   } catch {
-    return res.status(500).json({ error: "رابط المزوّد غير صالح." });
+    endpoint = new URL(DEFAULT_API_URL);
   }
+  endpoint.searchParams.set("url", targetUrl);
 
   try {
     const upstream = await fetch(endpoint.toString(), {
@@ -55,7 +65,10 @@ export default async function handler(req, res) {
 
     if (!upstream.ok) {
       return res.status(upstream.status).json({
-        error: data?.message || data?.error || `رفض المزوّد الطلب (${upstream.status}).`,
+        error:
+          data?.message ||
+          data?.error ||
+          `رفض المزوّد الطلب (${upstream.status}).`,
       });
     }
 

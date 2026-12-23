@@ -244,4 +244,47 @@ speedBtn?.addEventListener("click", () => {
   speedIndex = (speedIndex + 1) % speeds.length;
   const s = speeds[speedIndex];
   localPreview.playbackRate = s;
-  speedBtn.textContent
+  speedBtn.textContent = `السرعة: ${s}x`;
+});
+
+document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document
+      .querySelectorAll("#ratio-chips .chip")
+      .forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    activeRatio = chip.dataset.ratio || "original";
+    applyVisuals();
+  });
+});
+
+document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document
+      .querySelectorAll("#filter-chips .chip")
+      .forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    activeFilter = chip.dataset.filter || "none";
+    applyVisuals();
+  });
+});
+
+previewTrimBtn?.addEventListener("click", () => {
+  if (!localPreview) return;
+  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+  trimActive = true;
+  localPreview.currentTime = start;
+  localPreview.play().catch(() => {});
+});
+
+compareBtn?.addEventListener("click", () => {
+  isComparing = !isComparing;
+  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
+  applyVisuals();
+});
+
+resetBtn?.addEventListener("click", resetEdits);
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}

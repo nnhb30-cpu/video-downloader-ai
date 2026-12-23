@@ -14,6 +14,16 @@ function switchTab(target) {
 tabDownloader?.addEventListener("click", () => switchTab("downloader"));
 tabStudio?.addEventListener("click", () => switchTab("studio"));
 
+document.getElementById("hero-studio-btn")?.addEventListener("click", () => {
+  switchTab("studio");
+  document.getElementById("local-file")?.click();
+});
+
+document.getElementById("hero-download-btn")?.addEventListener("click", () => {
+  switchTab("downloader");
+  document.getElementById("video-url")?.focus();
+});
+
 function readLink(text) {
   const found = /https?:\/\/[^\s<>"'،؛]+/i.exec(text)?.[0];
   if (!found) return text.trim();
@@ -129,7 +139,6 @@ let activeObjectUrl = null;
 let isExporting = false;
 let loadedFromExtractor = false;
 
-// إنشاء عناصر التحكم الإضافية تلقائياً إذا لم تكن موجودة في HTML
 let panSlider = document.getElementById("pan-x-slider");
 let panValueLabel = document.getElementById("pan-x-value");
 let progressWrap = document.getElementById("export-progress-wrap");
@@ -294,7 +303,7 @@ function applyVisuals() {
     return;
   }
   const scaleX = flipped ? -1 : 1;
-  const posX = 50 + panX * 0.5; // 0% إلى 100%
+  const posX = 50 - panX * 0.5;
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
   localPreview.style.filter = FILTERS[activeFilter] || "none";
   localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";

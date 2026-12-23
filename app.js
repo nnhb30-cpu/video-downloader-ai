@@ -19,11 +19,6 @@ document.getElementById("hero-studio-btn")?.addEventListener("click", () => {
   document.getElementById("local-file")?.click();
 });
 
-document.getElementById("hero-download-btn")?.addEventListener("click", () => {
-  switchTab("downloader");
-  document.getElementById("video-url")?.focus();
-});
-
 function readLink(text) {
   const found = /https?:\/\/[^\s<>"'،؛]+/i.exec(text)?.[0];
   if (!found) return text.trim();
@@ -82,8 +77,19 @@ form?.addEventListener("submit", async (e) => {
     previewEl.src = videoUrl;
     previewEl.load();
     downloadLink.href = videoUrl;
-    downloadLink.setAttribute("download", data.filename || "video.mp4");
+    const filename = data.filename || "a-studio-video.mp4";
+    downloadLink.setAttribute("download", filename);
     resultEl.classList.remove("hidden");
+
+    try {
+      const blobRes = await fetch(videoUrl);
+      if (blobRes.ok) {
+        const blob = await blobRes.blob();
+        if (blob.size > 0) addToExportsVault(blob, filename, "جلب من رابط");
+      }
+    } catch {
+      // يظل التنزيل المباشر متاحاً عبر الرابط
+    }
   } catch {
     statusEl.textContent = "حدث خطأ في الاتصال بالخادم.";
   }
@@ -94,6 +100,129 @@ sendToStudioBtn?.addEventListener("click", () => {
   loadIntoStudio(currentExtractedUrl, false, true);
   switchTab("studio");
 });
+
+// ---------- خانة مقاطعي (الجلب + التصدير) ----------
+let exportsBox = document.getElementById("my-exports-panel");
+let exportsList = document.getElementById("my-exports-list");
+const sessionExports = [];
+
+function ensureExportsPanel() {
+  if (exportsBox || !panelStudio) return;
+
+  exportsBox = document.createElement("section");
+  exportsBox.id = "my-exports-panel";
+  exportsBox.className = "panel";
+  exportsBox.style.marginTop = "16px";
+  exportsBox.innerHTML = `
+    <div class="panel-head">
+      <h2>مقاطعي (جاهزة للحفظ في الاستوديو)</h2>
+      <span class="source-badge" id="exports-count">0</span>
+    </div>
+    <div id="my-exports-list" style="display:grid;gap:10px;"></div>
+  `;
+
+  panelStudio.insertAdjacentElement("afterend", exportsBox);
+  exportsList = document.getElementById("my-exports-list");
+}
+
+async function saveBlobToIosGallery(blob, filename) {
+  const file = new File([blob], filename, {
+    type: blob.type || "video/mp4",
+  });
+
+  if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+    try {
+      await navigator.share({
+        files: [file],
+        title: filename,
+      });
+      return "shared";
+    } catch (err) {
+      if (err?.name === "AbortError") return "cancelled";
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return "downloaded";
+}
+
+function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
+  ensureExportsPanel();
+  if (!exportsList) return;
+
+  const url = URL.createObjectURL(blob);
+  const item = { id: Date.now() + Math.random(), blob, url, filename, sourceLabel };
+  sessionExports.unshift(item);
+
+  const countEl = document.getElementById("exports-count");
+  if (countEl) countEl.textContent = String(sessionExports.length);
+
+  renderExportsVault();
+}
+
+function renderExportsVault() {
+  if (!exportsList) return;
+  exportsList.innerHTML = "";
+
+  sessionExports.forEach((item) => {
+    const card = document.createElement("div");
+    card.style.cssText =
+      "display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px;border-radius:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);";
+
+    const info = document.createElement("div");
+    info.style.cssText = "display:flex;gap:12px;align-items:center;min-width:200px;flex:1;";
+
+    const vid = document.createElement("video");
+    vid.src = item.url;
+    vid.controls = true;
+    vid.playsInline = true;
+    vid.style.cssText = "width:92px;height:140px;object-fit:cover;border-radius:10px;background:#000;";
+
+    const meta = document.createElement("div");
+    meta.innerHTML = `
+      <div style="font-weight:700;">${item.filename}</div>
+      <div style="font-size:0.82rem;color:#a6b0bf;margin-top:4px;">${item.sourceLabel}</div>
+    `;
+
+    info.append(vid, meta);
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn-primary";
+    saveBtn.textContent = "حفظ في الاستوديو";
+    saveBtn.addEventListener("click", async () => {
+      const res = await saveBlobToIosGallery(item.blob, item.filename);
+      if (exportStatus) {
+        exportStatus.textContent =
+          res === "shared"
+            ? "افتح قائمة المشاركة واختر «حفظ الفيديو» لإضافته للاستوديو."
+            : res === "cancelled"
+              ? "تم إغلاق نافذة الحفظ؛ المقطع لا يزال محفوظاً في الخانة."
+              : "تم بدء تنزيل الملف على جهازك.";
+      }
+    });
+
+    const dlLink = document.createElement("a");
+    dlLink.href = item.url;
+    dlLink.download = item.filename;
+    dlLink.className = "btn-ghost";
+    dlLink.textContent = "تنزيل";
+
+    actions.append(saveBtn, dlLink);
+    card.append(info, actions);
+    exportsList.appendChild(card);
+  });
+}
 
 // ---------- الاستوديو المحلي ----------
 const localFileInput = document.getElementById("local-file");
@@ -115,7 +244,7 @@ const exportBtn = document.getElementById("export-btn");
 const exportStatus = document.getElementById("export-status");
 const resetBtn = document.getElementById("reset-btn");
 
-const STORAGE_KEY = "abdulelah_studio_prefs_v1";
+const STORAGE_KEY = "a_studio_prefs_v1";
 
 const FILTERS = {
   none: "none",
@@ -132,7 +261,7 @@ const speeds = [0.5, 1, 1.5, 2];
 let speedIndex = 1;
 let activeFilter = "none";
 let activeRatio = "original";
-let panX = 0; // -100 (يسار) إلى +100 (يمين)
+let panX = 0;
 let isComparing = false;
 let trimActive = false;
 let activeObjectUrl = null;
@@ -143,9 +272,41 @@ let panSlider = document.getElementById("pan-x-slider");
 let panValueLabel = document.getElementById("pan-x-value");
 let progressWrap = document.getElementById("export-progress-wrap");
 let progressBar = document.getElementById("export-progress-bar");
+let cancelExportBtn = document.getElementById("cancel-export-btn");
+let quickTrimRow = document.getElementById("quick-trim-row");
+let cancelCurrentExport = null;
 
 function ensureExtraControls() {
   if (!studioWorkspace) return;
+  ensureExportsPanel();
+
+  if (!quickTrimRow && previewTrimBtn?.parentElement) {
+    quickTrimRow = document.createElement("div");
+    quickTrimRow.id = "quick-trim-row";
+    quickTrimRow.style.cssText =
+      "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;";
+
+    const hint = document.createElement("span");
+    hint.textContent = "اختصار مدة التصدير:";
+    hint.style.cssText = "font-size:0.82rem;color:#a6b0bf;";
+    quickTrimRow.appendChild(hint);
+
+    [5, 10, 15].forEach((sec) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.textContent = `${sec} ث`;
+      btn.addEventListener("click", () => {
+        const dur = Number(localPreview?.duration || 0);
+        const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+        const targetEnd = dur ? Math.min(dur, start + sec) : start + sec;
+        if (trimEndInput) trimEndInput.value = targetEnd.toFixed(1);
+      });
+      quickTrimRow.appendChild(btn);
+    });
+
+    previewTrimBtn.parentElement.insertAdjacentElement("afterend", quickTrimRow);
+  }
 
   if (!panSlider) {
     const row = document.createElement("div");
@@ -184,6 +345,21 @@ function ensureExtraControls() {
     applyVisuals();
     savePrefs();
   });
+
+  if (!cancelExportBtn && exportBtn?.parentElement) {
+    cancelExportBtn = document.createElement("button");
+    cancelExportBtn.type = "button";
+    cancelExportBtn.id = "cancel-export-btn";
+    cancelExportBtn.className = "btn-ghost hidden";
+    cancelExportBtn.textContent = "إلغاء التصدير";
+    cancelExportBtn.style.cssText =
+      "border-color:rgba(255,90,90,0.55);color:#ff9e9e;";
+    exportBtn.insertAdjacentElement("afterend", cancelExportBtn);
+
+    cancelExportBtn.addEventListener("click", () => {
+      cancelCurrentExport?.();
+    });
+  }
 
   if (!progressWrap && exportStatus) {
     progressWrap = document.createElement("div");
@@ -233,9 +409,7 @@ function savePrefs() {
         muted: Boolean(localPreview?.muted),
       })
     );
-  } catch {
-    // تجاهل أخطاء التخزين
-  }
+  } catch {}
 }
 
 function loadPrefs() {
@@ -243,24 +417,12 @@ function loadPrefs() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const prefs = JSON.parse(raw);
-    if (prefs.activeFilter && FILTERS[prefs.activeFilter]) {
-      activeFilter = prefs.activeFilter;
-    }
-    if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) {
-      activeRatio = prefs.activeRatio;
-    }
-    if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) {
-      speedIndex = prefs.speedIndex;
-    }
-    if (typeof prefs.panX === "number") {
-      panX = Math.max(-100, Math.min(100, prefs.panX));
-    }
-    if (localPreview && typeof prefs.muted === "boolean") {
-      localPreview.muted = prefs.muted;
-    }
-  } catch {
-    // تجاهل أخطاء القراءة
-  }
+    if (prefs.activeFilter && FILTERS[prefs.activeFilter]) activeFilter = prefs.activeFilter;
+    if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) activeRatio = prefs.activeRatio;
+    if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) speedIndex = prefs.speedIndex;
+    if (typeof prefs.panX === "number") panX = Math.max(-100, Math.min(100, prefs.panX));
+    if (localPreview && typeof prefs.muted === "boolean") localPreview.muted = prefs.muted;
+  } catch {}
 }
 
 function syncChipStates() {
@@ -309,8 +471,7 @@ function applyVisuals() {
   localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
   localPreview.style.objectPosition = `${posX}% 50%`;
   if (previewShell) {
-    previewShell.style.aspectRatio =
-      activeRatio === "original" ? "auto" : activeRatio;
+    previewShell.style.aspectRatio = activeRatio === "original" ? "auto" : activeRatio;
   }
   syncChipStates();
 }
@@ -456,9 +617,7 @@ previewTrimBtn?.addEventListener("click", () => {
 
 compareBtn?.addEventListener("click", () => {
   isComparing = !isComparing;
-  compareBtn.textContent = isComparing
-    ? "العودة بعد التعديل"
-    : "مقارنة قبل التعديل";
+  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
   applyVisuals();
 });
 
@@ -485,13 +644,8 @@ function getSupportedMimeType() {
 function createRecorder(stream, preferredMimeType) {
   if (preferredMimeType) {
     try {
-      return {
-        recorder: new MediaRecorder(stream, { mimeType: preferredMimeType }),
-        mimeType: preferredMimeType,
-      };
-    } catch {
-      // fallback below
-    }
+      return { recorder: new MediaRecorder(stream, { mimeType: preferredMimeType }), mimeType: preferredMimeType };
+    } catch {}
   }
   const recorder = new MediaRecorder(stream);
   return { recorder, mimeType: recorder.mimeType || "video/webm" };
@@ -510,27 +664,21 @@ exportBtn?.addEventListener("click", async () => {
   }
 
   if (!("MediaRecorder" in window)) {
-    if (exportStatus) {
-      exportStatus.textContent = "متصفحك لا يدعم التصدير المباشر عبر MediaRecorder.";
-    }
+    if (exportStatus) exportStatus.textContent = "متصفحك لا يدعم التصدير المباشر عبر MediaRecorder.";
     return;
   }
 
   const vw = localPreview.videoWidth;
   const vh = localPreview.videoHeight;
   if (!vw || !vh) {
-    if (exportStatus) {
-      exportStatus.textContent = "انتظر حتى يكتمل تحميل الفيديو ثم أعد المحاولة.";
-    }
+    if (exportStatus) exportStatus.textContent = "انتظر حتى يكتمل تحميل الفيديو ثم أعد المحاولة.";
     return;
   }
 
   const duration = Number(localPreview.duration || 0);
   const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
   const rawEnd = parseFloat(trimEndInput?.value || "0") || duration;
-  const end = duration
-    ? Math.min(duration, Math.max(start + 0.2, rawEnd))
-    : Math.max(start + 0.2, rawEnd);
+  const end = duration ? Math.min(duration, Math.max(start + 0.2, rawEnd)) : Math.max(start + 0.2, rawEnd);
   const span = Math.max(0.2, end - start);
 
   const { w, h } = getCanvasSize(vw, vh, activeRatio);
@@ -540,20 +688,19 @@ exportBtn?.addEventListener("click", async () => {
   const ctx = canvas.getContext("2d");
 
   if (typeof canvas.captureStream !== "function") {
-    if (exportStatus) {
-      exportStatus.textContent = "متصفحك لا يدعم التقاط إطارات Canvas للتصدير.";
-    }
+    if (exportStatus) exportStatus.textContent = "متصفحك لا يدعم التقاط إطارات Canvas للتصدير.";
     return;
   }
 
   const canvasStream = canvas.captureStream(30);
 
   let audioTracks = [];
+  let capturedStream = null;
   let audioWarning = "";
   if (!localPreview.muted && typeof localPreview.captureStream === "function") {
     try {
-      const videoStream = localPreview.captureStream();
-      audioTracks = videoStream.getAudioTracks();
+      capturedStream = localPreview.captureStream();
+      audioTracks = capturedStream.getAudioTracks();
       if (audioTracks.length === 0) {
         audioWarning = " (تنبيه: خرج الملف بدون صوت بسبب قيود captureStream في المتصفح)";
       }
@@ -584,15 +731,29 @@ exportBtn?.addEventListener("click", async () => {
 
   const chunks = [];
   let finalized = false;
+  let cancelledByUser = false;
   let rafId = null;
+
+  function stopTracks() {
+    canvasStream.getTracks().forEach((t) => t.stop());
+    capturedStream?.getTracks().forEach((t) => t.stop());
+  }
 
   function finishExport(errorMsg = "") {
     if (finalized) return;
     finalized = true;
     if (rafId) cancelAnimationFrame(rafId);
+    stopTracks();
 
     isExporting = false;
+    cancelCurrentExport = null;
     if (exportBtn) exportBtn.disabled = false;
+    cancelExportBtn?.classList.add("hidden");
+
+    if (cancelledByUser) {
+      setExportProgress(null, "تم إلغاء التصدير المحلي ولم يتم تنزيل الملف.");
+      return;
+    }
 
     const blob = new Blob(chunks, { type: usedMimeType || "video/webm" });
     if (errorMsg || blob.size === 0) {
@@ -605,31 +766,31 @@ exportBtn?.addEventListener("click", async () => {
     }
 
     const ext = usedMimeType.includes("mp4") ? "mp4" : "webm";
-    const downloadUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = downloadUrl;
-    a.download = `abdulelah-studio-edited.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(downloadUrl), 5000);
-
-    setExportProgress(100, `تم التصدير والتحميل محلياً بنجاح.${audioWarning}`);
+    const filename = `a-studio-edited.${ext}`;
+    addToExportsVault(blob, filename, "تصدير محلي");
+    setExportProgress(100, `تم التصدير وإضافته إلى خانة «مقاطعي» للحفظ في الاستوديو.${audioWarning}`);
   }
+
+  cancelCurrentExport = () => {
+    if (!isExporting || finalized) return;
+    cancelledByUser = true;
+    localPreview.pause();
+    if (recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        finishExport("تم إلغاء التصدير المحلي.");
+      }
+    } else {
+      finishExport("تم إلغاء التصدير المحلي.");
+    }
+  };
 
   recorder.ondataavailable = (ev) => {
     if (ev.data && ev.data.size > 0) chunks.push(ev.data);
   };
-
-  recorder.onerror = () => {
-    finishExport(
-      "حدث خطأ أثناء التسجيل المحلي؛ جرّب رفع ملف فيديو من جهازك مباشرة."
-    );
-  };
-
-  recorder.onstop = () => {
-    finishExport();
-  };
+  recorder.onerror = () => finishExport("حدث خطأ أثناء التسجيل المحلي؛ جرّب رفع ملف فيديو من جهازك مباشرة.");
+  recorder.onstop = () => finishExport();
 
   isExporting = true;
   isComparing = false;
@@ -637,7 +798,10 @@ exportBtn?.addEventListener("click", async () => {
   applyVisuals();
 
   if (exportBtn) exportBtn.disabled = true;
-  setExportProgress(0, `جارٍ التصدير المحلي (0%) — متبقي ~${span.toFixed(1)} ث`);
+  cancelExportBtn?.classList.remove("hidden");
+
+  const longNote = span > 60 ? " (مقطع طويل — يمكنك الإلغاء بأي وقت)" : "";
+  setExportProgress(0, `جارٍ التصدير المحلي (0%) — متبقي ~${span.toFixed(1)} ث${longNote}`);
 
   function drawFrame() {
     ctx.save();
@@ -672,19 +836,14 @@ exportBtn?.addEventListener("click", async () => {
     } catch {
       localPreview.pause();
       if (recorder.state !== "inactive") recorder.stop();
-      finishExport(
-        "تعذر قراءة إطارات الفيديو للـ Canvas بسبب قيود CORS. نزّل الفيديو ثم ارفعه محلياً."
-      );
+      finishExport("تعذر قراءة إطارات الفيديو للـ Canvas بسبب قيود CORS. نزّل الفيديو ثم ارفعه محلياً.");
       return;
     }
 
     const elapsed = Math.max(0, Math.min(span, localPreview.currentTime - start));
     const pct = (elapsed / span) * 100;
     const rem = Math.max(0, end - localPreview.currentTime);
-    setExportProgress(
-      pct,
-      `جارٍ التصدير المحلي (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`
-    );
+    setExportProgress(pct, `جارٍ التصدير المحلي (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`);
 
     if (localPreview.currentTime >= end || localPreview.ended) {
       localPreview.pause();
@@ -712,9 +871,7 @@ exportBtn?.addEventListener("click", async () => {
     loop();
   } catch {
     if (recorder.state !== "inactive") recorder.stop();
-    finishExport(
-      "تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي."
-    );
+    finishExport("تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي.");
   }
 });
 

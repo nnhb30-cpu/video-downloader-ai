@@ -3,81 +3,76 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const { url } = req.body || {};
-  if (!url || typeof url !== "string") {
+  const rawBody =
+    typeof req.body === "string"
+      ? (() => {
+          try {
+            return JSON.parse(req.body);
+          } catch {
+            return {};
+          }
+        })()
+      : req.body || {};
+
+  const targetUrl = typeof rawBody.url === "string" ? rawBody.url.trim() : "";
+  if (!targetUrl) {
     return res.status(400).json({ error: "الرابط مطلوب." });
   }
 
-  const apiUrl = process.env.EXTRACTOR_API_URL;
-  const apiKey = process.env.RAPIDAPI_KEY;
-  const apiHost =
-    process.env.RAPIDAPI_HOST || "download-all-in-one-pro.p.rapidapi.com";
+  const apiUrl = (process.env.EXTRACTOR_API_URL || "").trim();
+  const apiHost = (process.env.RAPIDAPI_HOST || "").trim();
+  const apiKey = (process.env.RAPIDAPI_KEY || "").trim();
 
-  if (!apiUrl || !apiKey) {
-    return res
-      .status(501)
-      .json({ error: "إعدادات مزوّد الاستخراج غير مكتملة في الخادم." });
+  if (!apiUrl || !apiHost || !apiKey) {
+    return res.status(500).json({ error: "إعدادات مزوّد الاستخراج غير مكتملة." });
+  }
+
+  let endpoint;
+  try {
+    endpoint = new URL(apiUrl);
+    endpoint.searchParams.set("url", targetUrl);
+  } catch {
+    return res.status(500).json({ error: "رابط المزوّد غير صالح." });
   }
 
   try {
-    const endpoint = new URL(apiUrl);
-    endpoint.searchParams.set("url", url);
-
     const upstream = await fetch(endpoint.toString(), {
       method: "GET",
       headers: {
-        "X-RapidAPI-Key": apiKey,
-        "X-RapidAPI-Host": apiHost,
+        Accept: "application/json",
+        "x-rapidapi-host": apiHost,
+        "x-rapidapi-key": apiKey,
       },
     });
 
-    const payload = await upstream.json().catch(() => ({}));
+    const text = await upstream.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
 
-    if (!upstream.ok || payload.error === true) {
-      return res.status(upstream.ok ? 422 : upstream.status).json({
-        error: payload.message || "تعذر استخراج الفيديو من المزوّد.",
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        error: data?.message || data?.error || `رفض المزوّد الطلب (${upstream.status}).`,
       });
     }
 
-    const medias = Array.isArray(payload.medias) ? payload.medias : [];
+    const mediaUrl =
+      data?.url ||
+      data?.download_url ||
+      data?.medias?.[0]?.url ||
+      data?.data?.url ||
+      null;
 
-    // ترتيب الأولوية: HD بدون علامة مائية -> بدون علامة مائية -> أي فيديو -> صوت
-    const preferredMedia =
-      medias.find((m) => m.type === "video" && m.quality === "hd_no_watermark") ||
-      medias.find((m) => m.type === "video" && m.quality === "no_watermark") ||
-      medias.find((m) => m.type === "video") ||
-      medias.find((m) => m.type === "audio");
-
-    const downloadUrl =
-      preferredMedia?.url ||
-      payload.downloadUrl ||
-      payload.url ||
-      "";
-
-    if (!downloadUrl) {
-      return res
-        .status(422)
-        .json({ error: "لم يتم العثور على رابط تحميل مباشر في الاستجابة." });
+    if (!mediaUrl) {
+      return res.status(502).json({ error: "لم يرجع المزوّد رابط فيديو صالح." });
     }
 
-    return res.status(200).json({
-      title: payload.title || "معاينة الفيديو",
-      source: payload.source || "",
-      previewUrl: payload.thumbnail || downloadUrl,
-      downloadUrl,
-      medias: medias.map((m) => ({
-        url: m.url,
-        quality: m.quality,
-        extension: m.extension,
-        type: m.type,
-        width: m.width,
-        height: m.height,
-        data_size: m.data_size,
-      })),
-    });
-  } catch {
-    return res
-      .status(500)
-      .json({ error: "حدث خطأ أثناء الاتصال بمزوّد الاستخراج." });
+    return res.status(200).json({ url: mediaUrl, filename: "video.mp4" });
+  } catch (err) {
+    console.error("extract error:", err);
+    return res.status(502).json({ error: "تعذّر الاتصال بمزوّد الاستخراج." });
   }
 }

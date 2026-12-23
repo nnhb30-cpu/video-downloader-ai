@@ -105,6 +105,8 @@ const exportBtn = document.getElementById("export-btn");
 const exportStatus = document.getElementById("export-status");
 const resetBtn = document.getElementById("reset-btn");
 
+const STORAGE_KEY = "abdulelah_studio_prefs_v1";
+
 const FILTERS = {
   none: "none",
   auto: "contrast(1.12) saturate(1.18) brightness(1.04)",
@@ -120,11 +122,137 @@ const speeds = [0.5, 1, 1.5, 2];
 let speedIndex = 1;
 let activeFilter = "none";
 let activeRatio = "original";
+let panX = 0; // -100 (يسار) إلى +100 (يمين)
 let isComparing = false;
 let trimActive = false;
 let activeObjectUrl = null;
 let isExporting = false;
 let loadedFromExtractor = false;
+
+// إنشاء عناصر التحكم الإضافية تلقائياً إذا لم تكن موجودة في HTML
+let panSlider = document.getElementById("pan-x-slider");
+let panValueLabel = document.getElementById("pan-x-value");
+let progressWrap = document.getElementById("export-progress-wrap");
+let progressBar = document.getElementById("export-progress-bar");
+
+function ensureExtraControls() {
+  if (!studioWorkspace) return;
+
+  if (!panSlider) {
+    const row = document.createElement("div");
+    row.id = "pan-x-row";
+    row.style.cssText =
+      "display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);";
+
+    const label = document.createElement("label");
+    label.htmlFor = "pan-x-slider";
+    label.textContent = "تحريك القص الأفقي:";
+    label.style.cssText = "font-size:0.9rem;white-space:nowrap;";
+
+    panSlider = document.createElement("input");
+    panSlider.type = "range";
+    panSlider.id = "pan-x-slider";
+    panSlider.min = "-100";
+    panSlider.max = "100";
+    panSlider.step = "1";
+    panSlider.value = String(panX);
+    panSlider.style.cssText = "flex:1;cursor:pointer;";
+
+    panValueLabel = document.createElement("span");
+    panValueLabel.id = "pan-x-value";
+    panValueLabel.textContent = "وسط (0%)";
+    panValueLabel.style.cssText = "font-size:0.85rem;min-width:86px;text-align:center;";
+
+    row.append(label, panSlider, panValueLabel);
+
+    const anchor = exportBtn?.parentElement || studioWorkspace;
+    anchor.insertBefore(row, exportBtn || null);
+  }
+
+  panSlider?.addEventListener("input", () => {
+    panX = Math.max(-100, Math.min(100, Number(panSlider.value) || 0));
+    updatePanLabel();
+    applyVisuals();
+    savePrefs();
+  });
+
+  if (!progressWrap && exportStatus) {
+    progressWrap = document.createElement("div");
+    progressWrap.id = "export-progress-wrap";
+    progressWrap.style.cssText =
+      "display:none;width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden;margin-top:8px;";
+
+    progressBar = document.createElement("div");
+    progressBar.id = "export-progress-bar";
+    progressBar.style.cssText =
+      "width:0%;height:100%;background:#f5b700;transition:width 120ms linear;";
+
+    progressWrap.appendChild(progressBar);
+    exportStatus.insertAdjacentElement("afterend", progressWrap);
+  }
+}
+
+function updatePanLabel() {
+  if (!panValueLabel) return;
+  if (panX === 0) panValueLabel.textContent = "وسط (0%)";
+  else if (panX < 0) panValueLabel.textContent = `يسار (${panX}%)`;
+  else panValueLabel.textContent = `يمين (+${panX}%)`;
+}
+
+function setExportProgress(percent, text = "") {
+  if (exportStatus && text) exportStatus.textContent = text;
+  if (!progressWrap || !progressBar) return;
+  if (percent === null) {
+    progressWrap.style.display = "none";
+    progressBar.style.width = "0%";
+    return;
+  }
+  const clamped = Math.max(0, Math.min(100, percent));
+  progressWrap.style.display = "block";
+  progressBar.style.width = `${clamped.toFixed(0)}%`;
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        activeFilter,
+        activeRatio,
+        speedIndex,
+        panX,
+        muted: Boolean(localPreview?.muted),
+      })
+    );
+  } catch {
+    // تجاهل أخطاء التخزين
+  }
+}
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const prefs = JSON.parse(raw);
+    if (prefs.activeFilter && FILTERS[prefs.activeFilter]) {
+      activeFilter = prefs.activeFilter;
+    }
+    if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) {
+      activeRatio = prefs.activeRatio;
+    }
+    if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) {
+      speedIndex = prefs.speedIndex;
+    }
+    if (typeof prefs.panX === "number") {
+      panX = Math.max(-100, Math.min(100, prefs.panX));
+    }
+    if (localPreview && typeof prefs.muted === "boolean") {
+      localPreview.muted = prefs.muted;
+    }
+  } catch {
+    // تجاهل أخطاء القراءة
+  }
+}
 
 function syncChipStates() {
   const showRatio = isComparing ? "original" : activeRatio;
@@ -144,6 +272,14 @@ function syncChipStates() {
       ? "تم تفعيل التحسين التلقائي (9:16)"
       : "✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)";
   }
+
+  if (panSlider) panSlider.value = String(panX);
+  updatePanLabel();
+
+  if (speedBtn) speedBtn.textContent = `السرعة: ${speeds[speedIndex]}x`;
+  if (muteBtn && localPreview) {
+    muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
+  }
 }
 
 function applyVisuals() {
@@ -152,14 +288,17 @@ function applyVisuals() {
     localPreview.style.transform = "none";
     localPreview.style.filter = "none";
     localPreview.style.objectFit = "contain";
+    localPreview.style.objectPosition = "50% 50%";
     if (previewShell) previewShell.style.aspectRatio = "auto";
     syncChipStates();
     return;
   }
   const scaleX = flipped ? -1 : 1;
+  const posX = 50 + panX * 0.5; // 0% إلى 100%
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
   localPreview.style.filter = FILTERS[activeFilter] || "none";
   localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
+  localPreview.style.objectPosition = `${posX}% 50%`;
   if (previewShell) {
     previewShell.style.aspectRatio =
       activeRatio === "original" ? "auto" : activeRatio;
@@ -173,6 +312,7 @@ function resetEdits() {
   speedIndex = 1;
   activeFilter = "none";
   activeRatio = "original";
+  panX = 0;
   isComparing = false;
   trimActive = false;
 
@@ -183,13 +323,17 @@ function resetEdits() {
   if (speedBtn) speedBtn.textContent = "السرعة: 1x";
   if (muteBtn) muteBtn.textContent = "كتم الصوت";
   if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
-  if (exportStatus) exportStatus.textContent = "";
+  setExportProgress(null, "");
 
+  savePrefs();
   applyVisuals();
 }
 
 function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
   if (!localPreview) return;
+  ensureExtraControls();
+  loadPrefs();
+
   if (activeObjectUrl) {
     URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = null;
@@ -205,7 +349,9 @@ function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
 
   localPreview.src = src;
   localPreview.load();
-  resetEdits();
+  localPreview.playbackRate = speeds[speedIndex];
+  setExportProgress(null, "");
+  applyVisuals();
   studioWorkspace?.classList.remove("hidden");
 }
 
@@ -241,6 +387,7 @@ autoEnhanceBtn?.addEventListener("click", () => {
   activeFilter = "auto";
   activeRatio = "9/16";
   if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+  savePrefs();
   applyVisuals();
 });
 
@@ -258,6 +405,7 @@ muteBtn?.addEventListener("click", () => {
   if (!localPreview) return;
   localPreview.muted = !localPreview.muted;
   muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
+  savePrefs();
 });
 
 speedBtn?.addEventListener("click", () => {
@@ -266,6 +414,7 @@ speedBtn?.addEventListener("click", () => {
   const s = speeds[speedIndex];
   localPreview.playbackRate = s;
   speedBtn.textContent = `السرعة: ${s}x`;
+  savePrefs();
 });
 
 document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
@@ -273,6 +422,7 @@ document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
     isComparing = false;
     if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
     activeRatio = chip.dataset.ratio || "original";
+    savePrefs();
     applyVisuals();
   });
 });
@@ -282,6 +432,7 @@ document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
     isComparing = false;
     if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
     activeFilter = chip.dataset.filter || "none";
+    savePrefs();
     applyVisuals();
   });
 });
@@ -339,6 +490,7 @@ function createRecorder(stream, preferredMimeType) {
 
 exportBtn?.addEventListener("click", async () => {
   if (isExporting || !localPreview?.src) return;
+  ensureExtraControls();
 
   if (loadedFromExtractor) {
     if (exportStatus) {
@@ -370,6 +522,7 @@ exportBtn?.addEventListener("click", async () => {
   const end = duration
     ? Math.min(duration, Math.max(start + 0.2, rawEnd))
     : Math.max(start + 0.2, rawEnd);
+  const span = Math.max(0.2, end - start);
 
   const { w, h } = getCanvasSize(vw, vh, activeRatio);
   const canvas = document.createElement("canvas");
@@ -387,12 +540,17 @@ exportBtn?.addEventListener("click", async () => {
   const canvasStream = canvas.captureStream(30);
 
   let audioTracks = [];
+  let audioWarning = "";
   if (!localPreview.muted && typeof localPreview.captureStream === "function") {
     try {
       const videoStream = localPreview.captureStream();
       audioTracks = videoStream.getAudioTracks();
+      if (audioTracks.length === 0) {
+        audioWarning = " (تنبيه: خرج الملف بدون صوت بسبب قيود captureStream في المتصفح)";
+      }
     } catch {
       audioTracks = [];
+      audioWarning = " (تنبيه: تعذر التقاط مسار الصوت في المتصفح)";
     }
   }
 
@@ -429,11 +587,11 @@ exportBtn?.addEventListener("click", async () => {
 
     const blob = new Blob(chunks, { type: usedMimeType || "video/webm" });
     if (errorMsg || blob.size === 0) {
-      if (exportStatus) {
-        exportStatus.textContent =
-          errorMsg ||
-          "خرج الملف فارغاً (0 بايت)؛ غالباً بسبب قيود CORS على الرابط الخارجي. نزّل الفيديو ثم ارفعه في الاستوديو المحلي.";
-      }
+      setExportProgress(
+        null,
+        errorMsg ||
+          "خرج الملف فارغاً (0 بايت)؛ غالباً بسبب قيود CORS على الرابط الخارجي. نزّل الفيديو ثم ارفعه في الاستوديو المحلي."
+      );
       return;
     }
 
@@ -447,9 +605,7 @@ exportBtn?.addEventListener("click", async () => {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(downloadUrl), 5000);
 
-    if (exportStatus) {
-      exportStatus.textContent = "تم التصدير والتحميل محلياً بنجاح.";
-    }
+    setExportProgress(100, `تم التصدير والتحميل محلياً بنجاح.${audioWarning}`);
   }
 
   recorder.ondataavailable = (ev) => {
@@ -472,9 +628,7 @@ exportBtn?.addEventListener("click", async () => {
   applyVisuals();
 
   if (exportBtn) exportBtn.disabled = true;
-  if (exportStatus) {
-    exportStatus.textContent = "جارٍ التصدير المحلي... يرجى الانتظار وعدم إغلاق الصفحة.";
-  }
+  setExportProgress(0, `جارٍ التصدير المحلي (0%) — متبقي ~${span.toFixed(1)} ث`);
 
   function drawFrame() {
     ctx.save();
@@ -495,7 +649,10 @@ exportBtn?.addEventListener("click", async () => {
     const dw = vw * scale;
     const dh = vh * scale;
 
-    ctx.drawImage(localPreview, -dw / 2, -dh / 2, dw, dh);
+    const maxShiftX = Math.max(0, (dw - targetW) / 2);
+    const shiftX = (panX / 100) * maxShiftX;
+
+    ctx.drawImage(localPreview, -dw / 2 - shiftX, -dh / 2, dw, dh);
     ctx.restore();
   }
 
@@ -511,6 +668,14 @@ exportBtn?.addEventListener("click", async () => {
       );
       return;
     }
+
+    const elapsed = Math.max(0, Math.min(span, localPreview.currentTime - start));
+    const pct = (elapsed / span) * 100;
+    const rem = Math.max(0, end - localPreview.currentTime);
+    setExportProgress(
+      pct,
+      `جارٍ التصدير المحلي (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`
+    );
 
     if (localPreview.currentTime >= end || localPreview.ended) {
       localPreview.pause();

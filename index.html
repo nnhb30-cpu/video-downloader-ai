@@ -6,6 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>استوديو عبدالإله</title>
+  <link rel="icon" href="data:," />
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -70,4 +71,56 @@
           <button id="rotate-btn" class="btn-control" type="button">تدوير 90°</button>
           <button id="flip-btn" class="btn-control" type="button">عكس أفقي</button>
           <button id="mute-btn" class="btn-control" type="button">كتم الصوت</button>
-          <button id="speed
+          <button id="speed-btn" class="btn-control" type="button">السرعة: 1x</button>
+        </div>
+
+        <!-- المقاسات (Aspect Ratio) -->
+        <div class="tool-group">
+          <span class="tool-label">المقاس:</span>
+          <div class="chips" id="ratio-chips">
+            <button class="chip active" data-ratio="original" type="button">الأصلي</button>
+            <button class="chip" data-ratio="9/16" type="button">9:16</button>
+            <button class="chip" data-ratio="1/1" type="button">1:1</button>
+            <button class="chip" data-ratio="16/9" type="button">16:9</button>
+          </div>
+        </div>
+
+        <!-- الفلاتر -->
+        <div class="tool-group">
+          <span class="tool-label">الفلتر:</span>
+          <div class="chips" id="filter-chips">
+            <button class="chip active" data-filter="none" type="button">أصلي</button>
+            <button class="chip" data-filter="warm" type="button">دافئ</button>
+            <button class="chip" data-filter="cool" type="button">بارد</button>
+            <button class="chip" data-filter="cinema" type="button">سينمائي</button>
+            <button class="chip" data-filter="vivid" type="button">زاهي</button>
+          </div>
+        </div>
+
+        <!-- التقطيع الزمني للمعاينة -->
+        <div class="tool-group">
+          <span class="tool-label">تحديد المقطع (ثوانٍ):</span>
+          <div class="trim-row">
+            <label>من <input id="trim-start" type="number" dir="ltr" min="0" step="0.1" value="0" /></label>
+            <label>إلى <input id="trim-end" type="number" dir="ltr" min="0" step="0.1" value="0" /></label>
+            <button id="preview-trim-btn" class="btn-control" type="button">معاينة المقطع</button>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <button id="compare-btn" class="btn-secondary" type="button">مقارنة قبل التعديل</button>
+          <button id="export-btn" class="btn-gold" type="button">تصدير الفيديو المعدّل</button>
+          <button id="reset-btn" class="btn-control" type="button">إعادة ضبط الكل</button>
+        </div>
+        <p id="export-status" class="status"></p>
+      </div>
+    </section>
+
+    <footer class="footer">
+      استوديو عبدالإله — جميع التعديلات تتم محلياً في متصفحك
+    </footer>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

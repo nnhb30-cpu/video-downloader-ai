@@ -65,6 +65,39 @@ async function initSupabaseAuth() {
   });
 }
 
+async function signInWithProvider(provider) {
+  if (!supabaseClient) {
+    if (authErrorEl) authErrorEl.textContent = "تعذر تحميل مكتبة Supabase.";
+    return;
+  }
+  if (authErrorEl) authErrorEl.textContent = "";
+
+  const providerButtons = document.querySelectorAll("#auth-modal [data-provider]");
+  providerButtons.forEach((b) => (b.disabled = true));
+
+  try {
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+
+    if (error && authErrorEl) {
+      authErrorEl.textContent = error.message;
+    }
+  } finally {
+    providerButtons.forEach((b) => (b.disabled = false));
+  }
+}
+
+document.querySelectorAll("#auth-modal [data-provider]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const provider = btn.getAttribute("data-provider");
+    if (provider) signInWithProvider(provider);
+  });
+});
+
 openAuthBtn?.addEventListener("click", () => {
   if (authErrorEl) authErrorEl.textContent = "";
   authModal?.showModal();

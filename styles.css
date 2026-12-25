@@ -335,6 +335,20 @@ a.btn-secondary {
   cursor: pointer;
 }
 
+.btn-link {
+  background: transparent;
+  border: 0;
+  color: var(--gold);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+.btn-link:hover {
+  color: var(--gold-hover);
+  text-decoration: underline;
+}
+
 #pan-x-row {
   flex-wrap: wrap;
 }
@@ -355,6 +369,132 @@ a.btn-secondary {
   color: var(--muted);
   font-size: 0.9rem;
   margin: 8px 0 0;
+}
+
+/* ---------- نافذة تسجيل الدخول و OAuth ---------- */
+.auth-modal {
+  border: 1px solid rgba(245, 183, 0, 0.45);
+  border-radius: 18px;
+  padding: 0;
+  background: transparent;
+  max-width: 440px;
+  width: calc(100% - 32px);
+  color: var(--text);
+}
+
+.auth-modal::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.auth-card {
+  background: var(--surface);
+  padding: 20px;
+  display: grid;
+  gap: 14px;
+}
+
+.auth-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.auth-head h3 {
+  margin: 0;
+}
+
+.auth-sub {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.oauth-list {
+  display: grid;
+  gap: 10px;
+}
+
+.oauth-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.oauth-btn:hover {
+  border-color: var(--gold);
+}
+
+.oauth-google .oauth-icon {
+  color: #fbbc05;
+}
+
+.oauth-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  font-weight: 700;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+#auth-form {
+  display: grid;
+  gap: 12px;
+}
+
+#auth-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+#auth-form input {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.auth-submit {
+  width: 100%;
+}
+
+.auth-actions {
+  display: flex;
+  justify-content: center;
+}
+
+.auth-error {
+  margin: 0;
+  color: #ff9e9e;
+  font-size: 0.88rem;
 }
 
 .hidden {

@@ -1,3 +1,1092 @@
+const tabDownloader = document.getElementById("tab-downloader");
+const tabStudio = document.getElementById("tab-studio");
+const panelDownloader = document.getElementById("panel-downloader");
+const panelStudio = document.getElementById("panel-studio");
+
+const STORAGE_KEY = "a_studio_prefs_v1";
+const DB_NAME = "a_studio_vault_db_v1";
+const DB_STORE = "clips";
+const MAX_SAVED_CLIPS = 30;
+
+// ---------- إعداد Supabase (الوضع الهجين) ----------
+const SUPABASE_URL = "https://tzitmvtlldyouhpaeqtp.supabase.co";
+const SUPABASE_KEY = "sb_publishable_rl-tQkpACZrnknwuHCiwWg_kF-K2lcD";
+const CLIPS_BUCKET = "user-clips";
+
+const supabaseClient = window.supabase?.createClient
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+  : null;
+
+let currentUser = null;
+let isSignupMode = false;
+
+const authStatusEl = document.getElementById("auth-status");
+const openAuthBtn = document.getElementById("open-auth-btn");
+const logoutBtn = document.getElementById("logout-btn");
+const authModal = document.getElementById("auth-modal");
+const authForm = document.getElementById("auth-form");
+const authModalTitle = document.getElementById("auth-modal-title");
+const authSubmitBtn = document.getElementById("auth-submit-btn");
+const authToggleModeBtn = document.getElementById("auth-toggle-mode-btn");
+const authCloseBtn = document.getElementById("auth-close-btn");
+const authErrorEl = document.getElementById("auth-error");
+
+function updateAuthUI() {
+  if (!authStatusEl) return;
+  if (currentUser) {
+    authStatusEl.textContent = `سحابي: ${currentUser.email}`;
+    openAuthBtn?.classList.add("hidden");
+    logoutBtn?.classList.remove("hidden");
+  } else {
+    authStatusEl.textContent = "وضع الضيف (محلي)";
+    openAuthBtn?.classList.remove("hidden");
+    logoutBtn?.classList.add("hidden");
+  }
+}
+
+async function initSupabaseAuth() {
+  if (!supabaseClient) {
+    updateAuthUI();
+    return;
+  }
+
+  try {
+    const { data } = await supabaseClient.auth.getSession();
+    currentUser = data?.session?.user ?? null;
+  } catch {
+    currentUser = null;
+  }
+  updateAuthUI();
+
+  supabaseClient.auth.onAuthStateChange(async (_event, session) => {
+    currentUser = session?.user ?? null;
+    updateAuthUI();
+    await loadSavedExports();
+  });
+}
+
+async function signInWithProvider(provider) {
+  if (!supabaseClient) {
+    if (authErrorEl) authErrorEl.textContent = "تعذر تحميل مكتبة Supabase.";
+    return;
+  }
+  if (authErrorEl) authErrorEl.textContent = "";
+
+  const providerButtons = document.querySelectorAll("#auth-modal [data-provider]");
+  providerButtons.forEach((b) => (b.disabled = true));
+
+  try {
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+
+    if (error && authErrorEl) {
+      authErrorEl.textContent = error.message;
+    }
+  } finally {
+    providerButtons.forEach((b) => (b.disabled = false));
+  }
+}
+
+document.querySelectorAll("#auth-modal [data-provider]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const provider = btn.getAttribute("data-provider");
+    if (provider) signInWithProvider(provider);
+  });
+});
+
+openAuthBtn?.addEventListener("click", () => {
+  if (authErrorEl) authErrorEl.textContent = "";
+  authModal?.showModal();
+});
+
+authCloseBtn?.addEventListener("click", () => authModal?.close());
+
+authToggleModeBtn?.addEventListener("click", () => {
+  isSignupMode = !isSignupMode;
+  if (authModalTitle) {
+    authModalTitle.textContent = isSignupMode
+      ? "إنشاء حساب في A Studio"
+      : "تسجيل الدخول إلى A Studio";
+  }
+  if (authSubmitBtn) {
+    authSubmitBtn.textContent = isSignupMode ? "إنشاء حساب" : "دخول";
+  }
+  if (authToggleModeBtn) {
+    authToggleModeBtn.textContent = isSignupMode
+      ? "لدي حساب بالفعل"
+      : "إنشاء حساب جديد";
+  }
+});
+
+authForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!supabaseClient) {
+    if (authErrorEl) authErrorEl.textContent = "تعذر تحميل مكتبة Supabase.";
+    return;
+  }
+
+  if (authErrorEl) authErrorEl.textContent = "";
+  const email = document.getElementById("auth-email")?.value?.trim() || "";
+  const password = document.getElementById("auth-password")?.value || "";
+
+  const action = isSignupMode
+    ? supabaseClient.auth.signUp({ email, password })
+    : supabaseClient.auth.signInWithPassword({ email, password });
+
+  const { data, error } = await action;
+  if (error) {
+    if (authErrorEl) authErrorEl.textContent = error.message;
+    return;
+  }
+
+  authModal?.close();
+  authForm.reset();
+
+  if (isSignupMode && !data?.session && exportStatus) {
+    exportStatus.textContent =
+      "تم إنشاء الحساب. تحقق من بريدك الإلكتروني لتأكيد الحساب إذا كان التفعيل مفعلاً.";
+  }
+});
+
+logoutBtn?.addEventListener("click", async () => {
+  if (!supabaseClient) return;
+  await supabaseClient.auth.signOut();
+});
+
+// ---------- IndexedDB لحفظ المقاطع محلياً (للضيوف) ----------
+function openClipsDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) {
+      reject(new Error("IndexedDB غير مدعوم"));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DB_STORE)) {
+        const store = db.createObjectStore(DB_STORE, { keyPath: "id" });
+        store.createIndex("timestamp", "timestamp", { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbPutClip(record) {
+  const db = await openClipsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function dbGetAllClips() {
+  const db = await openClipsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).getAll();
+    req.onsuccess = () => {
+      const list = Array.isArray(req.result) ? req.result : [];
+      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      resolve(list);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbDeleteClip(id) {
+  const db = await openClipsDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// ---------- دوال التخزين السحابي (Supabase) ----------
+async function uploadClipToCloud(blob, filename, sourceLabel) {
+  if (!currentUser || !supabaseClient) {
+    throw new Error("غير مسجل الدخول");
+  }
+
+  const safeName = filename.replace(/[^\w.\-]/g, "_");
+  const storagePath = `${currentUser.id}/${Date.now()}-${safeName}`;
+
+  const { error: uploadError } = await supabaseClient.storage
+    .from(CLIPS_BUCKET)
+    .upload(storagePath, blob, {
+      contentType: blob.type || "video/mp4",
+      upsert: false,
+    });
+
+  if (uploadError) throw uploadError;
+
+  const { data, error: insertError } = await supabaseClient
+    .from("clips")
+    .insert({
+      user_id: currentUser.id,
+      filename,
+      source_label: sourceLabel,
+      storage_path: storagePath,
+    })
+    .select()
+    .single();
+
+  if (insertError) throw insertError;
+
+  const { data: signed } = await supabaseClient.storage
+    .from(CLIPS_BUCKET)
+    .createSignedUrl(storagePath, 3600);
+
+  return {
+    id: data.id,
+    storagePath,
+    isCloud: true,
+    blob: null,
+    url: signed?.signedUrl || "",
+    filename: data.filename,
+    sourceLabel: data.source_label || sourceLabel,
+    timestamp: new Date(data.created_at || Date.now()).getTime(),
+  };
+}
+
+async function fetchCloudClips() {
+  if (!currentUser || !supabaseClient) return [];
+
+  const { data, error } = await supabaseClient
+    .from("clips")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(MAX_SAVED_CLIPS);
+
+  if (error) throw error;
+
+  return await Promise.all(
+    (data || []).map(async (row) => {
+      const { data: signed } = await supabaseClient.storage
+        .from(CLIPS_BUCKET)
+        .createSignedUrl(row.storage_path, 3600);
+
+      return {
+        id: row.id,
+        storagePath: row.storage_path,
+        isCloud: true,
+        blob: null,
+        url: signed?.signedUrl || "",
+        filename: row.filename || "a-studio-video.mp4",
+        sourceLabel: row.source_label || "سحابي",
+        timestamp: new Date(row.created_at || Date.now()).getTime(),
+      };
+    })
+  );
+}
+
+async function deleteCloudClip(item) {
+  if (!currentUser || !supabaseClient) return;
+  if (item.storagePath) {
+    await supabaseClient.storage.from(CLIPS_BUCKET).remove([item.storagePath]);
+  }
+  const { error } = await supabaseClient.from("clips").delete().eq("id", item.id);
+  if (error) throw error;
+}
+
+function switchTab(target) {
+  const isDownloader = target === "downloader";
+  tabDownloader?.classList.toggle("active", isDownloader);
+  tabStudio?.classList.toggle("active", !isDownloader);
+  panelDownloader?.classList.toggle("hidden", !isDownloader);
+  panelStudio?.classList.toggle("hidden", isDownloader);
+}
+
+tabDownloader?.addEventListener("click", () => switchTab("downloader"));
+tabStudio?.addEventListener("click", () => switchTab("studio"));
+
+document.getElementById("hero-studio-btn")?.addEventListener("click", () => {
+  switchTab("studio");
+  document.getElementById("local-file")?.click();
+});
+
+function readLink(text) {
+  const found = /https?:\/\/[^\s<>"'،؛]+/i.exec(text)?.[0];
+  if (!found) return text.trim();
+  try {
+    return new URL(found).href.replace(/[.,!)\]»]+$/, "");
+  } catch {
+    return text.trim();
+  }
+}
+
+// ---------- جلب الفيديو من الرابط ----------
+const form = document.getElementById("download-form");
+const urlInput = document.getElementById("video-url");
+const statusEl = document.getElementById("status");
+const resultEl = document.getElementById("result");
+const titleEl = document.getElementById("video-title");
+const previewEl = document.getElementById("video-preview");
+const downloadLink = document.getElementById("download-link");
+const sendToStudioBtn = document.getElementById("send-to-studio-btn");
+
+let currentExtractedUrl = "";
+
+form?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = readLink(urlInput.value);
+  if (!url) return;
+  urlInput.value = url;
+
+  statusEl.textContent = "جارٍ جلب الفيديو...";
+  resultEl.classList.add("hidden");
+  previewEl.removeAttribute("src");
+  previewEl.load();
+
+  try {
+    const res = await fetch("/api/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      statusEl.textContent = data.error || "تعذر جلب الفيديو من الخادم.";
+      return;
+    }
+
+    const videoUrl = data.url || data.previewUrl || data.downloadUrl || "";
+    if (!videoUrl) {
+      statusEl.textContent = "لم يتم العثور على رابط تشغيل صالح.";
+      return;
+    }
+
+    currentExtractedUrl = videoUrl;
+    statusEl.textContent = "";
+    titleEl.textContent = data.title || "معاينة الفيديو";
+    previewEl.src = videoUrl;
+    previewEl.load();
+    downloadLink.href = videoUrl;
+    const filename = data.filename || "a-studio-video.mp4";
+    downloadLink.setAttribute("download", filename);
+    resultEl.classList.remove("hidden");
+
+    try {
+      const blobRes = await fetch(videoUrl);
+      if (blobRes.ok) {
+        const blob = await blobRes.blob();
+        if (blob.size > 0) await addToExportsVault(blob, filename, "جلب من رابط");
+      }
+    } catch {
+      // يظل التنزيل المباشر متاحاً عبر الرابط
+    }
+  } catch {
+    statusEl.textContent = "حدث خطأ في الاتصال بالخادم.";
+  }
+});
+
+sendToStudioBtn?.addEventListener("click", () => {
+  if (!currentExtractedUrl) return;
+  loadIntoStudio(currentExtractedUrl, false, true);
+  switchTab("studio");
+});
+
+// ---------- خانة مقاطعي (سحابي للمسجلين + محلي للضيوف) ----------
+let exportsBox = document.getElementById("my-exports-panel");
+let exportsList = document.getElementById("my-exports-list");
+let sessionExports = [];
+let isSharingExport = false;
+
+function ensureExportsPanel() {
+  if (exportsBox || !panelStudio) {
+    exportsList = document.getElementById("my-exports-list");
+    return;
+  }
+
+  exportsBox = document.createElement("section");
+  exportsBox.id = "my-exports-panel";
+  exportsBox.className = "panel";
+  exportsBox.style.marginTop = "16px";
+  exportsBox.innerHTML = `
+    <div class="panel-head">
+      <h2>مقاطعي المحفوظة</h2>
+      <span class="source-badge" id="exports-count">0</span>
+    </div>
+    <div id="my-exports-list" style="display:grid;gap:10px;"></div>
+  `;
+
+  panelStudio.insertAdjacentElement("afterend", exportsBox);
+  exportsList = document.getElementById("my-exports-list");
+}
+
+function revokeExportUrls() {
+  sessionExports.forEach((item) => {
+    if (item.url?.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(item.url);
+      } catch {}
+    }
+  });
+}
+
+async function loadSavedExports() {
+  ensureExportsPanel();
+  revokeExportUrls();
+
+  if (currentUser && supabaseClient) {
+    try {
+      sessionExports = await fetchCloudClips();
+      renderExportsVault();
+      return;
+    } catch {
+      if (exportStatus) {
+        exportStatus.textContent = "تعذر تحميل المقاطع السحابية؛ تم عرض المقاطع المحلية.";
+      }
+    }
+  }
+
+  try {
+    const records = await dbGetAllClips();
+    sessionExports = records
+      .filter((r) => r && r.blob instanceof Blob)
+      .map((r) => ({
+        id: r.id,
+        blob: r.blob,
+        url: URL.createObjectURL(r.blob),
+        filename: r.filename || "a-studio-video.mp4",
+        sourceLabel: r.sourceLabel || "تصدير محلي",
+        timestamp: r.timestamp || Date.now(),
+        isCloud: false,
+      }));
+  } catch {
+    sessionExports = [];
+  }
+  renderExportsVault();
+}
+
+async function saveBlobToIosGallery(blobOrUrl, filename) {
+  if (isSharingExport) return "busy";
+  isSharingExport = true;
+
+  try {
+    let blob = blobOrUrl;
+    if (typeof blobOrUrl === "string") {
+      const res = await fetch(blobOrUrl);
+      blob = await res.blob();
+    }
+
+    const isWebm = (blob.type || filename).toLowerCase().includes("webm");
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+    if (isIos && isWebm && exportStatus) {
+      exportStatus.textContent =
+        "تنبيه: هذا المقطع بصيغة WebM؛ Safari قد لا يحفظه في الاستوديو بشكل صحيح. استخدم «تنزيل» لحفظه في الملفات.";
+    }
+
+    const file = new File([blob], filename, {
+      type: blob.type || (isWebm ? "video/webm" : "video/mp4"),
+    });
+
+    if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: filename,
+        });
+        return "shared";
+      } catch (err) {
+        if (err?.name === "AbortError") return "cancelled";
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    return "downloaded";
+  } finally {
+    setTimeout(() => {
+      isSharingExport = false;
+    }, 600);
+  }
+}
+
+async function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
+  ensureExportsPanel();
+  if (!exportsList) return;
+
+  if (currentUser && supabaseClient) {
+    try {
+      const cloudItem = await uploadClipToCloud(blob, filename, sourceLabel);
+      sessionExports.unshift(cloudItem);
+      renderExportsVault();
+      return;
+    } catch (err) {
+      if (exportStatus) {
+        exportStatus.textContent = `تعذر الرفع السحابي (${err?.message || "خطأ"})؛ تم الحفظ محلياً.`;
+      }
+    }
+  }
+
+  const id = Date.now() + "_" + Math.random().toString(36).substring(2, 7);
+  const timestamp = Date.now();
+  const url = URL.createObjectURL(blob);
+  const item = { id, blob, url, filename, sourceLabel, timestamp, isCloud: false };
+
+  sessionExports.unshift(item);
+
+  try {
+    await dbPutClip({ id, blob, filename, sourceLabel, timestamp });
+    if (sessionExports.length > MAX_SAVED_CLIPS) {
+      const overflow = sessionExports.splice(MAX_SAVED_CLIPS);
+      for (const oldItem of overflow) {
+        if (oldItem.url?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(oldItem.url);
+          } catch {}
+        }
+        await dbDeleteClip(oldItem.id).catch(() => {});
+      }
+    }
+  } catch {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "تمت إضافة المقطع للجلسة الحالية، لكن تعذر حفظه في قاعدة المتصفح (قد تكون المساحة ممتلئة).";
+    }
+  }
+
+  renderExportsVault();
+}
+
+async function removeClipFromVault(id) {
+  const target = sessionExports.find((x) => x.id === id);
+  if (!target) return;
+
+  if (target.isCloud && currentUser && supabaseClient) {
+    try {
+      await deleteCloudClip(target);
+    } catch (err) {
+      if (exportStatus) {
+        exportStatus.textContent = `تعذر حذف المقطع من السحابة: ${err?.message || "خطأ"}`;
+      }
+      return;
+    }
+  } else {
+    if (target.url?.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(target.url);
+      } catch {}
+    }
+    await dbDeleteClip(id).catch(() => {});
+  }
+
+  sessionExports = sessionExports.filter((x) => x.id !== id);
+  renderExportsVault();
+}
+
+function renderExportsVault() {
+  ensureExportsPanel();
+  if (!exportsList) return;
+  exportsList.innerHTML = "";
+
+  const countEl = document.getElementById("exports-count");
+  if (countEl) countEl.textContent = String(sessionExports.length);
+
+  sessionExports.forEach((item) => {
+    const card = document.createElement("div");
+    card.style.cssText =
+      "display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px;border-radius:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);";
+
+    const info = document.createElement("div");
+    info.style.cssText = "display:flex;gap:12px;align-items:center;min-width:200px;flex:1;";
+
+    const vid = document.createElement("video");
+    vid.src = item.url;
+    vid.controls = true;
+    vid.playsInline = true;
+    vid.style.cssText = "width:92px;height:140px;object-fit:cover;border-radius:10px;background:#000;";
+
+    const badgeText = item.isCloud ? "سحابي (معزول)" : "محلي";
+    const meta = document.createElement("div");
+    meta.innerHTML = `
+      <div style="font-weight:700;">${item.filename}</div>
+      <div style="font-size:0.82rem;color:#a6b0bf;margin-top:4px;">${item.sourceLabel} • ${badgeText}</div>
+    `;
+
+    info.append(vid, meta);
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn-primary";
+    saveBtn.textContent = "حفظ في الاستوديو";
+    saveBtn.addEventListener("click", async () => {
+      const target = item.blob || item.url;
+      const res = await saveBlobToIosGallery(target, item.filename);
+      if (exportStatus) {
+        if (res === "busy") return;
+        exportStatus.textContent =
+          res === "shared"
+            ? "تم فتح قائمة المشاركة؛ اختر «حفظ الفيديو» لإضافته للاستوديو."
+            : res === "cancelled"
+              ? "تم إغلاق نافذة الحفظ؛ المقطع لا يزال محفوظاً في الخانة."
+              : "تم بدء تنزيل الملف على جهازك.";
+      }
+    });
+
+    if (!item.isCloud && item.blob && currentUser && supabaseClient) {
+      const syncBtn = document.createElement("button");
+      syncBtn.type = "button";
+      syncBtn.className = "btn-ghost";
+      syncBtn.textContent = "رفع للسحابة";
+      syncBtn.addEventListener("click", async () => {
+        syncBtn.disabled = true;
+        syncBtn.textContent = "جارٍ الرفع...";
+        try {
+          await uploadClipToCloud(item.blob, item.filename, item.sourceLabel);
+          await dbDeleteClip(item.id).catch(() => {});
+          await loadSavedExports();
+          if (exportStatus) exportStatus.textContent = "تمت مزامنة المقطع إلى السحابة.";
+        } catch (err) {
+          syncBtn.disabled = false;
+          syncBtn.textContent = "رفع للسحابة";
+          if (exportStatus) {
+            exportStatus.textContent = `فشل الرفع السحابي: ${err?.message || "خطأ"}`;
+          }
+        }
+      });
+      actions.append(syncBtn);
+    }
+
+    const dlLink = document.createElement("a");
+    dlLink.href = item.url;
+    dlLink.download = item.filename;
+    dlLink.className = "btn-ghost";
+    dlLink.textContent = "تنزيل";
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-ghost";
+    delBtn.textContent = "حذف";
+    delBtn.style.cssText = "border-color:rgba(255,90,90,0.45);color:#ff9e9e;";
+    delBtn.addEventListener("click", () => {
+      removeClipFromVault(item.id);
+    });
+
+    actions.append(saveBtn, dlLink, delBtn);
+    card.append(info, actions);
+    exportsList.appendChild(card);
+  });
+}
+
+// ---------- الاستوديو المحلي ----------
+const localFileInput = document.getElementById("local-file");
+const sourceBadge = document.getElementById("source-badge");
+const studioWorkspace = document.getElementById("studio-workspace");
+const previewShell = document.getElementById("preview-shell");
+const localPreview = document.getElementById("local-preview");
+
+const autoEnhanceBtn = document.getElementById("auto-enhance-btn");
+const rotateBtn = document.getElementById("rotate-btn");
+const flipBtn = document.getElementById("flip-btn");
+const muteBtn = document.getElementById("mute-btn");
+const speedBtn = document.getElementById("speed-btn");
+const trimStartInput = document.getElementById("trim-start");
+const trimEndInput = document.getElementById("trim-end");
+const previewTrimBtn = document.getElementById("preview-trim-btn");
+const compareBtn = document.getElementById("compare-btn");
+const exportBtn = document.getElementById("export-btn");
+const exportStatus = document.getElementById("export-status");
+const resetBtn = document.getElementById("reset-btn");
+
+const FILTERS = {
+  none: "none",
+  auto: "contrast(1.12) saturate(1.18) brightness(1.04)",
+  warm: "sepia(0.28) saturate(1.25) brightness(1.04)",
+  cool: "hue-rotate(185deg) saturate(0.95) brightness(1.02)",
+  cinema: "contrast(1.18) saturate(0.88) brightness(0.96)",
+  vivid: "contrast(1.1) saturate(1.45) brightness(1.05)",
+};
+
+let rotation = 0;
+let flipped = false;
+const speeds = [0.5, 1, 1.5, 2];
+let speedIndex = 1;
+let activeFilter = "none";
+let activeRatio = "original";
+let panX = 0;
+let isComparing = false;
+let trimActive = false;
+let activeObjectUrl = null;
+let isExporting = false;
+let loadedFromExtractor = false;
+
+let panSlider = document.getElementById("pan-x-slider");
+let panValueLabel = document.getElementById("pan-x-value");
+let progressWrap = document.getElementById("export-progress-wrap");
+let progressBar = document.getElementById("export-progress-bar");
+let cancelExportBtn = document.getElementById("cancel-export-btn");
+let quickTrimRow = document.getElementById("quick-trim-row");
+let cancelCurrentExport = null;
+
+function ensureExtraControls() {
+  if (!studioWorkspace) return;
+  ensureExportsPanel();
+
+  if (!quickTrimRow && previewTrimBtn?.parentElement) {
+    quickTrimRow = document.createElement("div");
+    quickTrimRow.id = "quick-trim-row";
+    quickTrimRow.style.cssText =
+      "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;";
+
+    const hint = document.createElement("span");
+    hint.textContent = "اختصار مدة التصدير:";
+    hint.style.cssText = "font-size:0.82rem;color:#a6b0bf;";
+    quickTrimRow.appendChild(hint);
+
+    [5, 10, 15].forEach((sec) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.textContent = `${sec} ث`;
+      btn.addEventListener("click", () => {
+        const dur = Number(localPreview?.duration || 0);
+        const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+        const targetEnd = dur ? Math.min(dur, start + sec) : start + sec;
+        if (trimEndInput) trimEndInput.value = targetEnd.toFixed(1);
+      });
+      quickTrimRow.appendChild(btn);
+    });
+
+    previewTrimBtn.parentElement.insertAdjacentElement("afterend", quickTrimRow);
+  }
+
+  if (!panSlider) {
+    const row = document.createElement("div");
+    row.id = "pan-x-row";
+    row.style.cssText =
+      "display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);";
+
+    const label = document.createElement("label");
+    label.htmlFor = "pan-x-slider";
+    label.textContent = "تحريك القص الأفقي:";
+    label.style.cssText = "font-size:0.9rem;white-space:nowrap;";
+
+    panSlider = document.createElement("input");
+    panSlider.type = "range";
+    panSlider.id = "pan-x-slider";
+    panSlider.min = "-100";
+    panSlider.max = "100";
+    panSlider.step = "1";
+    panSlider.value = String(panX);
+    panSlider.style.cssText = "flex:1;cursor:pointer;";
+
+    panValueLabel = document.createElement("span");
+    panValueLabel.id = "pan-x-value";
+    panValueLabel.textContent = "وسط (0%)";
+    panValueLabel.style.cssText = "font-size:0.85rem;min-width:86px;text-align:center;";
+
+    row.append(label, panSlider, panValueLabel);
+
+    const anchor = exportBtn?.parentElement || studioWorkspace;
+    anchor.insertBefore(row, exportBtn || null);
+  }
+
+  panSlider?.addEventListener("input", () => {
+    panX = Math.max(-100, Math.min(100, Number(panSlider.value) || 0));
+    updatePanLabel();
+    applyVisuals();
+    savePrefs();
+  });
+
+  if (!cancelExportBtn && exportBtn?.parentElement) {
+    cancelExportBtn = document.createElement("button");
+    cancelExportBtn.type = "button";
+    cancelExportBtn.id = "cancel-export-btn";
+    cancelExportBtn.className = "btn-ghost hidden";
+    cancelExportBtn.textContent = "إلغاء التصدير";
+    cancelExportBtn.style.cssText =
+      "border-color:rgba(255,90,90,0.55);color:#ff9e9e;";
+    exportBtn.insertAdjacentElement("afterend", cancelExportBtn);
+
+    cancelExportBtn.addEventListener("click", () => {
+      cancelCurrentExport?.();
+    });
+  }
+
+  if (!progressWrap && exportStatus) {
+    progressWrap = document.createElement("div");
+    progressWrap.id = "export-progress-wrap";
+    progressWrap.style.cssText =
+      "display:none;width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden;margin-top:8px;";
+
+    progressBar = document.createElement("div");
+    progressBar.id = "export-progress-bar";
+    progressBar.style.cssText =
+      "width:0%;height:100%;background:#f5b700;transition:width 120ms linear;";
+
+    progressWrap.appendChild(progressBar);
+    exportStatus.insertAdjacentElement("afterend", progressWrap);
+  }
+}
+
+function updatePanLabel() {
+  if (!panValueLabel) return;
+  if (panX === 0) panValueLabel.textContent = "وسط (0%)";
+  else if (panX < 0) panValueLabel.textContent = `يسار (${panX}%)`;
+  else panValueLabel.textContent = `يمين (+${panX}%)`;
+}
+
+function setExportProgress(percent, text = "") {
+  if (exportStatus && text) exportStatus.textContent = text;
+  if (!progressWrap || !progressBar) return;
+  if (percent === null) {
+    progressWrap.style.display = "none";
+    progressBar.style.width = "0%";
+    return;
+  }
+  const clamped = Math.max(0, Math.min(100, percent));
+  progressWrap.style.display = "block";
+  progressBar.style.width = `${clamped.toFixed(0)}%`;
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        activeFilter,
+        activeRatio,
+        speedIndex,
+        panX,
+        muted: Boolean(localPreview?.muted),
+      })
+    );
+  } catch {}
+}
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const prefs = JSON.parse(raw);
+    if (prefs.activeFilter && FILTERS[prefs.activeFilter]) activeFilter = prefs.activeFilter;
+    if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) activeRatio = prefs.activeRatio;
+    if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) speedIndex = prefs.speedIndex;
+    if (typeof prefs.panX === "number") panX = Math.max(-100, Math.min(100, prefs.panX));
+    if (localPreview && typeof prefs.muted === "boolean") localPreview.muted = prefs.muted;
+  } catch {}
+}
+
+function syncChipStates() {
+  const showRatio = isComparing ? "original" : activeRatio;
+  const showFilter = isComparing ? "none" : activeFilter;
+
+  document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.ratio === showRatio);
+  });
+  document.querySelectorAll("#filter-chips .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.filter === showFilter);
+  });
+
+  if (autoEnhanceBtn) {
+    const autoOn = !isComparing && activeFilter === "auto" && activeRatio === "9/16";
+    autoEnhanceBtn.classList.toggle("is-active", autoOn);
+    autoEnhanceBtn.textContent = autoOn
+      ? "تم تفعيل التحسين التلقائي (9:16)"
+      : "✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)";
+  }
+
+  if (panSlider) panSlider.value = String(panX);
+  updatePanLabel();
+
+  if (speedBtn) speedBtn.textContent = `السرعة: ${speeds[speedIndex]}x`;
+  if (muteBtn && localPreview) {
+    muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
+  }
+}
+
+function applyVisuals() {
+  if (!localPreview) return;
+  if (isComparing) {
+    localPreview.style.transform = "none";
+    localPreview.style.filter = "none";
+    localPreview.style.objectFit = "contain";
+    localPreview.style.objectPosition = "50% 50%";
+    if (previewShell) previewShell.style.aspectRatio = "auto";
+    syncChipStates();
+    return;
+  }
+  const scaleX = flipped ? -1 : 1;
+  const posX = 50 - panX * 0.5;
+  localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
+  localPreview.style.filter = FILTERS[activeFilter] || "none";
+  localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
+  localPreview.style.objectPosition = `${posX}% 50%`;
+  if (previewShell) {
+    previewShell.style.aspectRatio = activeRatio === "original" ? "auto" : activeRatio;
+  }
+  syncChipStates();
+}
+
+function resetEdits() {
+  rotation = 0;
+  flipped = false;
+  speedIndex = 1;
+  activeFilter = "none";
+  activeRatio = "original";
+  panX = 0;
+  isComparing = false;
+  trimActive = false;
+
+  if (localPreview) {
+    localPreview.playbackRate = 1;
+    localPreview.muted = false;
+  }
+  if (speedBtn) speedBtn.textContent = "السرعة: 1x";
+  if (muteBtn) muteBtn.textContent = "كتم الصوت";
+  if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+  setExportProgress(null, "");
+
+  savePrefs();
+  applyVisuals();
+}
+
+function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
+  if (!localPreview) return;
+  ensureExtraControls();
+  loadPrefs();
+
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = null;
+  }
+  if (isObjectUrl) activeObjectUrl = src;
+
+  loadedFromExtractor = Boolean(fromExtractor && !isObjectUrl);
+  sourceBadge?.classList.toggle("hidden", !loadedFromExtractor);
+
+  localPreview.pause();
+  localPreview.removeAttribute("src");
+  localPreview.removeAttribute("crossOrigin");
+
+  localPreview.src = src;
+  localPreview.load();
+  localPreview.playbackRate = speeds[speedIndex];
+  setExportProgress(null, "");
+  applyVisuals();
+  studioWorkspace?.classList.remove("hidden");
+}
+
+localPreview?.addEventListener("loadedmetadata", () => {
+  const dur = Number(localPreview.duration || 0);
+  if (trimStartInput) trimStartInput.value = "0";
+  if (trimEndInput) {
+    trimEndInput.value = dur ? dur.toFixed(1) : "0";
+    trimEndInput.max = dur ? dur.toFixed(1) : "0";
+  }
+});
+
+localPreview?.addEventListener("timeupdate", () => {
+  if (!trimActive) return;
+  const start = parseFloat(trimStartInput?.value || "0") || 0;
+  const end = parseFloat(trimEndInput?.value || "0") || localPreview.duration;
+  if (end > start && localPreview.currentTime >= end) {
+    localPreview.pause();
+    localPreview.currentTime = start;
+    trimActive = false;
+  }
+});
+
+localFileInput?.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  loadIntoStudio(URL.createObjectURL(file), true, false);
+  e.target.value = "";
+});
+
+autoEnhanceBtn?.addEventListener("click", () => {
+  isComparing = false;
+  activeFilter = "auto";
+  activeRatio = "9/16";
+  if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+  savePrefs();
+  applyVisuals();
+});
+
+rotateBtn?.addEventListener("click", () => {
+  rotation = (rotation + 90) % 360;
+  applyVisuals();
+});
+
+flipBtn?.addEventListener("click", () => {
+  flipped = !flipped;
+  applyVisuals();
+});
+
+muteBtn?.addEventListener("click", () => {
+  if (!localPreview) return;
+  localPreview.muted = !localPreview.muted;
+  muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
+  savePrefs();
+});
+
+speedBtn?.addEventListener("click", () => {
+  if (!localPreview) return;
+  speedIndex = (speedIndex + 1) % speeds.length;
+  const s = speeds[speedIndex];
+  localPreview.playbackRate = s;
+  speedBtn.textContent = `السرعة: ${s}x`;
+  savePrefs();
+});
+
+document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    isComparing = false;
+    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+    activeRatio = chip.dataset.ratio || "original";
+    savePrefs();
+    applyVisuals();
+  });
+});
+
+document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    isComparing = false;
+    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+    activeFilter = chip.dataset.filter || "none";
+    savePrefs();
+    applyVisuals();
+  });
+});
+
+previewTrimBtn?.addEventListener("click", () => {
+  if (!localPreview) return;
+  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+  trimActive = true;
+  localPreview.currentTime = start;
+  localPreview.play().catch(() => {});
+});
+
+compareBtn?.addEventListener("click", () => {
+  isComparing = !isComparing;
+  compareBtn.textContent = isComparing ? "العودة بعد التعديل" : "مقارنة قبل التعديل";
+  applyVisuals();
+});
+
+resetBtn?.addEventListener("click", resetEdits);
+
 // ---------- التصدير المحلي (Canvas + MediaRecorder بجودة أعلى) ----------
 const EXPORT_QUALITY_PRESETS = {
   original: { maxSide: 4096, fps: 30, videoBitsPerSecond: 18_000_000 },
@@ -302,3 +1391,12 @@ exportBtn?.addEventListener("click", async () => {
     finishExport("تعذر التصدير المباشر من رابط خارجي. نزّل الفيديو أولاً ثم ارفعه في الاستوديو المحلي.");
   }
 });
+
+window.addEventListener("DOMContentLoaded", async () => {
+  await initSupabaseAuth();
+  await loadSavedExports();
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}

@@ -1284,6 +1284,14 @@ exportBtn?.addEventListener("click", async () => {
     await addToExportsVault(blob, filename, `تصدير محلي (${activeExportQuality})`);
     const destText = currentUser ? "السحابة ومقاطعي المحفوظة" : "خانة «مقاطعي المحفوظة»";
     setExportProgress(100, `تم التصدير بجودة ${activeExportQuality} وإضافته إلى ${destText}.${audioWarning}`);
+
+    // إخفاء وتصفير الشريط الأصفر تلقائياً مع بقاء نص النتيجة
+    setTimeout(() => {
+      if (!isExporting && progressWrap && progressBar) {
+        progressWrap.style.display = "none";
+        progressBar.style.width = "0%";
+      }
+    }, 1600);
   }
 
   cancelCurrentExport = () => {

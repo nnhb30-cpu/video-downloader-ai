@@ -825,8 +825,6 @@ function ensureExtraControls() {
     });
   }
 
-  injectProExportButton();
-
   if (!progressWrap && exportStatus) {
     progressWrap = document.createElement("div");
     progressWrap.id = "export-progress-wrap";
@@ -1089,7 +1087,7 @@ compareBtn?.addEventListener("click", () => {
 
 resetBtn?.addEventListener("click", resetEdits);
 
-// ---------- التصدير المحلي (Canvas + MediaRecorder بجودة أعلى) ----------
+// ---------- التصدير المحلي (Canvas + MediaRecorder بجودة عالية) ----------
 const EXPORT_QUALITY_PRESETS = {
   original: { maxSide: 4096, fps: 30, videoBitsPerSecond: 18_000_000 },
   "1080p":  { maxSide: 1920, fps: 30, videoBitsPerSecond: 12_000_000 },
@@ -1264,7 +1262,6 @@ exportBtn?.addEventListener("click", async () => {
     isExporting = false;
     cancelCurrentExport = null;
     if (exportBtn) exportBtn.disabled = false;
-    if (proExportBtn) proExportBtn.disabled = false;
     cancelExportBtn?.classList.add("hidden");
 
     if (cancelledByUser) {
@@ -1316,7 +1313,6 @@ exportBtn?.addEventListener("click", async () => {
   applyVisuals();
 
   if (exportBtn) exportBtn.disabled = true;
-  if (proExportBtn) proExportBtn.disabled = true;
   cancelExportBtn?.classList.remove("hidden");
 
   const longNote = span > 60 ? " (مقطع طويل — يمكنك الإلغاء بأي وقت)" : "";
@@ -1396,210 +1392,7 @@ exportBtn?.addEventListener("click", async () => {
   }
 });
 
-// ---------- التصدير الاحترافي داخل المتصفح (FFmpeg.wasm - مجاني 100%) ----------
-let ffmpegInstance = null;
-let ffmpegLoading = false;
-let proExportBtn = document.getElementById("pro-export-btn");
-
-async function getFFmpeg() {
-  if (ffmpegInstance) return ffmpegInstance;
-  if (ffmpegLoading) {
-    while (ffmpegLoading) await new Promise((r) => setTimeout(r, 200));
-    return ffmpegInstance;
-  }
-
-  const FFmpegLib = window.FFmpegWASM?.FFmpeg || window.FFmpeg?.FFmpeg;
-  if (!FFmpegLib) {
-    throw new Error("تعذر تحميل مكتبة FFmpeg.wasm في المتصفح.");
-  }
-
-  ffmpegLoading = true;
-  try {
-    const ff = new FFmpegLib();
-    const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
-    await ff.load({
-      coreURL: `${baseURL}/ffmpeg-core.js`,
-      wasmURL: `${baseURL}/ffmpeg-core.wasm`,
-    });
-    ffmpegInstance = ff;
-    return ff;
-  } finally {
-    ffmpegLoading = false;
-  }
-}
-
-function buildFFmpegVideoFilter(vw, vh) {
-  const filters = [];
-
-  if (rotation === 90) filters.push("transpose=1");
-  else if (rotation === 180) filters.push("transpose=1,transpose=1");
-  else if (rotation === 270) filters.push("transpose=2");
-  if (flipped) filters.push("hflip");
-
-  const rot90 = rotation % 180 !== 0;
-  const effW = rot90 ? vh : vw;
-  const effH = rot90 ? vw : vh;
-
-  const { w: outW, h: outH } = getCanvasSize(vw, vh, activeRatio, activeExportQuality);
-
-  if (activeRatio !== "original") {
-    const targetRatio = outW / outH;
-    const srcRatio = effW / effH;
-
-    if (srcRatio > targetRatio) {
-      const cropW = Math.round(effH * targetRatio);
-      const maxOffset = Math.max(0, effW - cropW);
-      const xOffset = Math.round(((panX + 100) / 200) * maxOffset);
-      filters.push(`crop=${cropW}:${effH}:${xOffset}:0`);
-    } else if (srcRatio < targetRatio) {
-      const cropH = Math.round(effW / targetRatio);
-      const yOffset = Math.round((effH - cropH) / 2);
-      filters.push(`crop=${effW}:${cropH}:0:${yOffset}`);
-    }
-  }
-
-  filters.push(`scale=${outW}:${outH}:flags=lanczos`);
-
-  const eqMap = {
-    auto: "eq=contrast=1.04:saturation=1.05:brightness=0.01",
-    warm: "eq=saturation=1.08:brightness=0.01,colorbalance=rs=0.06:bs=-0.05",
-    cool: "eq=saturation=0.96:brightness=0.01,colorbalance=bs=0.07:rs=-0.04",
-    cinema: "eq=contrast=1.06:saturation=0.92:brightness=-0.01",
-    vivid: "eq=contrast=1.05:saturation=1.18:brightness=0.02",
-  };
-  if (eqMap[activeFilter]) filters.push(eqMap[activeFilter]);
-
-  const spd = speeds[speedIndex] || 1;
-  if (spd !== 1) filters.push(`setpts=${(1 / spd).toFixed(4)}*PTS`);
-
-  return filters.join(",");
-}
-
-function buildFFmpegAudioFilter() {
-  const spd = speeds[speedIndex] || 1;
-  if (spd === 0.5) return "atempo=0.5";
-  if (spd === 1.5) return "atempo=1.5";
-  if (spd === 2) return "atempo=2.0";
-  return "";
-}
-
-async function runFFmpegProExport() {
-  if (isExporting || !localPreview?.src) return;
-  ensureExtraControls();
-
-  if (loadedFromExtractor) {
-    if (exportStatus) {
-      exportStatus.textContent =
-        "حمّل الفيديو أولاً ثم ارفعه عبر «اختيار ملف» لاستخدام التصدير الاحترافي.";
-    }
-    return;
-  }
-
-  const vw = localPreview.videoWidth || 1920;
-  const vh = localPreview.videoHeight || 1080;
-  const duration = Number(localPreview.duration || 0);
-  const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-  const rawEnd = parseFloat(trimEndInput?.value || "0") || duration;
-  const end = duration ? Math.min(duration, Math.max(start + 0.2, rawEnd)) : Math.max(start + 0.2, rawEnd);
-  const span = Math.max(0.2, end - start);
-
-  if (span > 45 && exportStatus) {
-    exportStatus.textContent =
-      "تنبيه: المقطع أطول من 45 ثانية؛ التصدير الاحترافي في المتصفح قد يستغرق وقتاً أو يستهلك ذاكرة الجهاز.";
-  }
-
-  isExporting = true;
-  if (exportBtn) exportBtn.disabled = true;
-  if (proExportBtn) proExportBtn.disabled = true;
-  setExportProgress(5, "جارٍ تجهيز محرك FFmpeg داخل المتصفح (أول مرة فقط)...");
-
-  try {
-    const ff = await getFFmpeg();
-    ff.on("progress", ({ progress }) => {
-      const pct = Math.min(99, Math.max(10, Math.round((progress || 0) * 100)));
-      setExportProgress(pct, `جارٍ المعالجة الاحترافية بـ FFmpeg (${pct}%)...`);
-    });
-
-    const res = await fetch(localPreview.src);
-    const inputBytes = new Uint8Array(await res.arrayBuffer());
-    await ff.writeFile("input.mp4", inputBytes);
-
-    const canCopyLossless =
-      activeFilter === "none" &&
-      activeRatio === "original" &&
-      rotation === 0 &&
-      !flipped &&
-      !localPreview.muted &&
-      (speeds[speedIndex] || 1) === 1;
-
-    const args = ["-ss", start.toFixed(2), "-to", end.toFixed(2), "-i", "input.mp4"];
-
-    if (canCopyLossless) {
-      args.push("-c", "copy", "-movflags", "+faststart", "output.mp4");
-    } else {
-      const vf = buildFFmpegVideoFilter(vw, vh);
-      args.push(
-        "-vf",
-        vf,
-        "-c:v",
-        "libx264",
-        "-crf",
-        "18",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p"
-      );
-
-      if (localPreview.muted) {
-        args.push("-an");
-      } else {
-        const af = buildFFmpegAudioFilter();
-        if (af) args.push("-af", af);
-        args.push("-c:a", "aac", "-b:a", "192k");
-      }
-      args.push("-movflags", "+faststart", "output.mp4");
-    }
-
-    await ff.exec(args);
-    const outData = await ff.readFile("output.mp4");
-    const blob = new Blob([outData.buffer], { type: "video/mp4" });
-
-    await ff.deleteFile("input.mp4").catch(() => {});
-    await ff.deleteFile("output.mp4").catch(() => {});
-
-    const modeLabel = canCopyLossless ? "قص بدون فقدان (Lossless)" : "تصدير FFmpeg احترافي (CRF 18)";
-    const filename = canCopyLossless ? "a-studio-lossless.mp4" : "a-studio-pro-1080p.mp4";
-    await addToExportsVault(blob, filename, modeLabel);
-
-    const destText = currentUser ? "السحابة ومقاطعي المحفوظة" : "خانة «مقاطعي المحفوظة»";
-    setExportProgress(100, `تم ${modeLabel} وإضافته إلى ${destText}.`);
-  } catch (err) {
-    setExportProgress(
-      null,
-      `تعذر إكمال التصدير الاحترافي (${err?.message || "خطأ ذاكرة/متصفح"}). استخدم زر «تصدير المقطع» السريع كبديل.`
-    );
-  } finally {
-    isExporting = false;
-    if (exportBtn) exportBtn.disabled = false;
-    if (proExportBtn) proExportBtn.disabled = false;
-  }
-}
-
-function injectProExportButton() {
-  if (proExportBtn || !exportBtn?.parentElement) return;
-  proExportBtn = document.createElement("button");
-  proExportBtn.type = "button";
-  proExportBtn.id = "pro-export-btn";
-  proExportBtn.className = "btn-ghost";
-  proExportBtn.textContent = "تصدير احترافي (FFmpeg)";
-  proExportBtn.style.cssText = "border-color:rgba(245,183,0,0.6);color:#ffd55a;";
-  exportBtn.insertAdjacentElement("afterend", proExportBtn);
-  proExportBtn.addEventListener("click", runFFmpegProExport);
-}
-
 window.addEventListener("DOMContentLoaded", async () => {
-  injectProExportButton();
   await initSupabaseAuth();
   await loadSavedExports();
 });

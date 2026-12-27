@@ -712,11 +712,11 @@ const resetBtn = document.getElementById("reset-btn");
 
 const FILTERS = {
   none: "none",
-  auto: "contrast(1.12) saturate(1.18) brightness(1.04)",
-  warm: "sepia(0.28) saturate(1.25) brightness(1.04)",
-  cool: "hue-rotate(185deg) saturate(0.95) brightness(1.02)",
-  cinema: "contrast(1.18) saturate(0.88) brightness(0.96)",
-  vivid: "contrast(1.1) saturate(1.45) brightness(1.05)",
+  auto: "contrast(1.04) saturate(1.05) brightness(1.01)",
+  warm: "sepia(0.14) saturate(1.08) brightness(1.01)",
+  cool: "hue-rotate(185deg) saturate(0.96) brightness(1.01)",
+  cinema: "contrast(1.06) saturate(0.92) brightness(0.99)",
+  vivid: "contrast(1.05) saturate(1.18) brightness(1.02)",
 };
 
 let rotation = 0;

@@ -8,14 +8,12 @@
   --gold: #f5b700;
   --gold-hover: #ffca28;
 }
-
 *,
 *::before,
 *::after {
   box-sizing: border-box;
   min-width: 0;
 }
-
 html,
 body {
   margin: 0;
@@ -27,13 +25,11 @@ body {
   color: var(--text);
   min-height: 100vh;
 }
-
 .page {
   max-width: 960px;
   margin: 0 auto;
   padding: 28px 18px 56px;
 }
-
 .hero {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -41,7 +37,6 @@ body {
   padding: 28px 24px;
   text-align: center;
 }
-
 .hero-top {
   display: flex;
   flex-wrap: wrap;
@@ -50,7 +45,6 @@ body {
   gap: 10px;
   margin-bottom: 14px;
 }
-
 .badge-owner {
   display: inline-block;
   padding: 6px 12px;
@@ -60,32 +54,27 @@ body {
   color: var(--gold);
   font-size: 0.85rem;
 }
-
 .brand-mark {
   font-size: 0.95rem;
   color: var(--muted);
 }
-
 .brand-mark strong {
   display: block;
   font-size: 0.72rem;
   letter-spacing: 0.08em;
   color: var(--gold);
 }
-
 h1 {
   margin: 10px 0;
   font-size: clamp(1.7rem, 4vw, 2.5rem);
   line-height: 1.25;
 }
-
 .hero-sub {
   max-width: 640px;
   margin: 0 auto 20px;
   color: var(--muted);
   line-height: 1.7;
 }
-
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
@@ -93,7 +82,6 @@ h1 {
   gap: 12px;
   margin-bottom: 18px;
 }
-
 .tabs {
   display: inline-flex;
   gap: 8px;
@@ -102,7 +90,6 @@ h1 {
   background: var(--bg);
   border: 1px solid var(--border);
 }
-
 .tab {
   border: 0;
   background: transparent;
@@ -112,19 +99,16 @@ h1 {
   cursor: pointer;
   font-weight: 600;
 }
-
 .tab.active {
   background: var(--gold);
   color: #14171c;
 }
-
 .features-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 12px;
   margin: 18px 0;
 }
-
 .feature-card,
 .panel,
 .steps-card {
@@ -134,24 +118,20 @@ h1 {
   padding: 18px;
   overflow-wrap: anywhere;
 }
-
 .feature-card h3 {
   margin: 0 0 6px;
   color: var(--gold);
   font-size: 1rem;
 }
-
 .feature-card p {
   margin: 0;
   color: var(--muted);
   font-size: 0.9rem;
   line-height: 1.55;
 }
-
 .panel {
   margin-bottom: 18px;
 }
-
 .panel-head {
   display: flex;
   justify-content: space-between;
@@ -159,7 +139,6 @@ h1 {
   gap: 10px;
   margin-bottom: 14px;
 }
-
 .source-badge {
   background: rgba(245, 183, 0, 0.16);
   color: var(--gold);
@@ -167,7 +146,6 @@ h1 {
   border-radius: 8px;
   font-size: 0.82rem;
 }
-
 .file-drop {
   display: flex;
   flex-direction: column;
@@ -179,15 +157,12 @@ h1 {
   cursor: pointer;
   background: var(--surface-2);
 }
-
 .file-drop input {
   display: none;
 }
-
 .workspace {
   margin-top: 18px;
 }
-
 .preview-shell {
   width: 100%;
   max-width: 100%;
@@ -200,19 +175,16 @@ h1 {
   align-items: center;
   justify-content: center;
 }
-
 .preview-shell[style*="9/16"],
 .preview-shell[style*="9 / 16"] {
   width: min(100%, 310px);
   max-height: 550px;
 }
-
 .preview-shell[style*="1/1"],
 .preview-shell[style*="1 / 1"] {
   width: min(100%, 420px);
   max-height: 420px;
 }
-
 .preview-shell video,
 .result video {
   width: 100%;
@@ -220,7 +192,6 @@ h1 {
   max-height: 550px;
   display: block;
 }
-
 .controls-grid,
 .footer-actions,
 .result-actions {
@@ -229,25 +200,21 @@ h1 {
   gap: 10px;
   margin: 12px 0;
 }
-
 .group,
 .trim-box {
   margin: 12px 0;
 }
-
 .group-label {
   display: block;
   margin-bottom: 8px;
   color: var(--muted);
   font-size: 0.9rem;
 }
-
 .chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-
 .chip {
   padding: 8px 14px;
   border-radius: 999px;
@@ -256,21 +223,18 @@ h1 {
   color: var(--text);
   cursor: pointer;
 }
-
 .chip.active {
   background: var(--gold);
   color: #14171c;
   border-color: var(--gold);
   font-weight: 700;
 }
-
 .trim-inputs {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
 }
-
 .trim-inputs input,
 .download-form input {
   padding: 10px 12px;
@@ -279,23 +243,19 @@ h1 {
   background: var(--surface-2);
   color: var(--text);
 }
-
 .download-form {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
 }
-
 .download-form input {
   flex: 1 1 280px;
 }
-
 button,
 a.btn-secondary {
   text-decoration: none;
   text-align: center;
 }
-
 .btn-primary,
 .btn-accent {
   background: var(--gold);
@@ -306,17 +266,14 @@ a.btn-secondary {
   font-weight: 700;
   cursor: pointer;
 }
-
 .btn-primary:hover,
 .btn-accent:hover {
   background: var(--gold-hover);
 }
-
 .btn-accent {
   width: 100%;
   margin-bottom: 10px;
 }
-
 .btn-secondary {
   background: var(--surface-2);
   color: var(--text);
@@ -325,7 +282,6 @@ a.btn-secondary {
   padding: 12px 16px;
   cursor: pointer;
 }
-
 .btn-ghost {
   background: var(--surface-2);
   color: var(--text);
@@ -334,7 +290,6 @@ a.btn-secondary {
   padding: 11px 14px;
   cursor: pointer;
 }
-
 .btn-link {
   background: transparent;
   border: 0;
@@ -343,34 +298,28 @@ a.btn-secondary {
   cursor: pointer;
   padding: 4px 6px;
 }
-
 .btn-link:hover {
   color: var(--gold-hover);
   text-decoration: underline;
 }
-
 #pan-x-row {
   flex-wrap: wrap;
 }
-
 #pan-x-value {
   color: var(--gold);
   font-weight: 700;
 }
-
 .steps-list {
   margin: 0 0 12px;
   padding-right: 20px;
   line-height: 1.9;
 }
-
 .legal-note,
 .status {
   color: var(--muted);
   font-size: 0.9rem;
   margin: 8px 0 0;
 }
-
 /* ---------- نافذة تسجيل الدخول و OAuth ---------- */
 .auth-modal {
   border: 1px solid rgba(245, 183, 0, 0.45);
@@ -381,41 +330,34 @@ a.btn-secondary {
   width: calc(100% - 32px);
   color: var(--text);
 }
-
 .auth-modal::backdrop {
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(4px);
 }
-
 .auth-card {
   background: var(--surface);
   padding: 20px;
   display: grid;
   gap: 14px;
 }
-
 .auth-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
-
 .auth-head h3 {
   margin: 0;
 }
-
 .auth-sub {
   margin: 4px 0 0;
   font-size: 0.9rem;
   color: var(--muted);
 }
-
 .oauth-list {
   display: grid;
   gap: 10px;
 }
-
 .oauth-btn {
   width: 100%;
   display: flex;
@@ -430,15 +372,12 @@ a.btn-secondary {
   font-weight: 600;
   cursor: pointer;
 }
-
 .oauth-btn:hover {
   border-color: var(--gold);
 }
-
 .oauth-google .oauth-icon {
   color: #fbbc05;
 }
-
 .oauth-icon {
   display: inline-flex;
   align-items: center;
@@ -446,7 +385,6 @@ a.btn-secondary {
   min-width: 22px;
   font-weight: 700;
 }
-
 .auth-divider {
   display: flex;
   align-items: center;
@@ -454,7 +392,6 @@ a.btn-secondary {
   font-size: 0.85rem;
   color: var(--muted);
 }
-
 .auth-divider::before,
 .auth-divider::after {
   content: "";
@@ -462,18 +399,15 @@ a.btn-secondary {
   height: 1px;
   background: var(--border);
 }
-
 #auth-form {
   display: grid;
   gap: 12px;
 }
-
 #auth-form label {
   display: grid;
   gap: 6px;
   font-size: 0.9rem;
 }
-
 #auth-form input {
   padding: 10px 12px;
   border-radius: 10px;
@@ -481,32 +415,26 @@ a.btn-secondary {
   background: var(--surface-2);
   color: var(--text);
 }
-
 .auth-submit {
   width: 100%;
 }
-
 .auth-actions {
   display: flex;
   justify-content: center;
 }
-
 .auth-error {
   margin: 0;
   color: #ff9e9e;
   font-size: 0.88rem;
 }
-
 .hidden {
   display: none !important;
 }
-
 /* ---------- تحسينات تجربة الجوال واللمس ---------- */
 @media (max-width: 680px) {
   .page {
     padding: 12px 10px 40px;
   }
-
   /* منع تكبير الشاشة التلقائي في iOS عند التركيز على الحقول */
   input[type="url"],
   input[type="email"],
@@ -516,7 +444,6 @@ a.btn-secondary {
   textarea {
     font-size: 16px !important;
   }
-
   /* تكبير أزرار اللمس لتكون مريحة للإبهام */
   .btn-primary,
   .btn-secondary,
@@ -527,7 +454,6 @@ a.btn-secondary {
     min-height: 44px;
     touch-action: manipulation;
   }
-
   /* جعل شرائح الأبعاد والفلاتر قابلة للتمرير الأفقي السلس */
   .chips {
     display: flex;
@@ -543,33 +469,156 @@ a.btn-secondary {
   .chips .chip {
     flex: 0 0 auto;
   }
-
+  /* ✅ جديد v2: عرض أدنى لأزرار الجودة عشان السطرين يظهرون بالجوال */
+  .chips .chip-quality {
+    min-width: 122px;
+  }
   /* ضبط ارتفاع معاينة الفيديو حتى تبقى أدوات التحكم ظاهرة */
   .preview-shell video,
   #video-preview {
     max-height: 52vh;
     width: 100%;
   }
-
   /* ترتيب أزرار الفوتر وبطاقات المقاطع المحفوظة على الجوال */
   .footer-actions {
     display: grid;
     grid-template-columns: 1fr;
     gap: 8px;
   }
-
   #my-exports-list > div {
     flex-direction: column;
     align-items: stretch !important;
   }
-
   #my-exports-list > div > div:last-child {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
   }
-
   #my-exports-list > div > div:last-child > button:first-child {
     grid-column: 1 / -1;
+  }
+}
+
+/* ============================================================
+   ✅✅✅ إضافات الترقيع v2 (كل الجديد تحت هذا السطر)
+   ملفك الأصلي فوق ما تغير فيه حرف — فقط إضافات
+   ============================================================ */
+
+/* ---------- حركات ناعمة وتفاعل حي لكل العناصر ---------- */
+.chip,
+.tab,
+.btn-primary,
+.btn-secondary,
+.btn-ghost,
+.btn-accent,
+.oauth-btn,
+.file-drop {
+  transition:
+    transform 0.16s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
+}
+.chip:hover,
+.btn-ghost:hover,
+.btn-secondary:hover,
+.tab:hover {
+  transform: translateY(-1px);
+}
+.chip:active,
+.btn-primary:active,
+.btn-accent:active,
+.btn-ghost:active {
+  transform: translateY(0) scale(0.97);
+}
+/* إطار ذهبي واضح عند التنقل بالكيبورد (إتاحة وصول) */
+button:focus-visible,
+input:focus-visible,
+a:focus-visible,
+.chip:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+/* لون التحديد والنصوص المختارة ذهبي */
+::selection {
+  background: rgba(245, 183, 0, 0.35);
+  color: var(--text);
+}
+/* شريط تمرير داكن يناسب هوية الاستوديو */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--surface-2);
+  border-radius: 8px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #333d4d;
+}
+
+/* ---------- أزرار جودة التصدير الجديدة ---------- */
+.chip-quality {
+  padding: 10px 16px;
+  border-radius: 16px;
+  text-align: center;
+  line-height: 1.35;
+  min-width: 118px;
+}
+.chip-quality small {
+  display: block;
+  font-size: 0.68rem;
+  opacity: 0.75;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.chip-quality.active {
+  background: linear-gradient(135deg, var(--gold) 0%, var(--gold-hover) 100%);
+  border-color: var(--gold-hover);
+  box-shadow: 0 4px 18px rgba(245, 183, 0, 0.35);
+}
+
+/* ---------- زر التحسين التلقائي: لمعة ذهبية تليق بأهم زر ---------- */
+.btn-accent {
+  background: linear-gradient(135deg, var(--gold) 0%, var(--gold-hover) 100%);
+  box-shadow: 0 4px 20px rgba(245, 183, 0, 0.28);
+  font-size: 1rem;
+}
+.btn-accent:hover {
+  box-shadow: 0 6px 28px rgba(245, 183, 0, 0.45);
+  transform: translateY(-1px);
+}
+
+/* ---------- منطقة رفع الملفات تتفاعل مع المرور ---------- */
+.file-drop:hover {
+  border-color: var(--gold);
+  background: #2a3240;
+}
+
+/* ---------- شارة جودة الفيديو المسحوب من الرابط ---------- */
+#video-quality-badge {
+  display: inline-block;
+  margin-bottom: 10px;
+  border: 1px solid rgba(245, 183, 0, 0.45);
+  font-weight: 700;
+}
+
+/* ---------- شريط تقدم التصدير (يلمع أثناء العمل) ---------- */
+#export-progress-bar {
+  background: linear-gradient(90deg, var(--gold), var(--gold-hover), var(--gold)) !important;
+  background-size: 200% 100% !important;
+  animation: progressShine 1.2s linear infinite;
+}
+@keyframes progressShine {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
   }
 }

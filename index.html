@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="A Studio — حمّل الفيديو من الرابط أو جهازك، عدّل الجودة والفلاتر، وصدّره بدقة تصل إلى 4K." />
+  <meta name="theme-color" content="#0b0e14" />
   <title>A Studio — استوديو الفيديو</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
@@ -26,7 +28,7 @@
 
       <h1>جلب الفيديو وتعديله محلياً</h1>
       <p class="hero-sub">
-        حمّل الفيديو من الرابط أو ارفعه من جهازك، عدّل الأبعاد والفلاتر والقص، واحفظ مقاطعك في خانة «مقاطعي المحفوظة».
+        حمّل الفيديو من الرابط أو ارفعه من جهازك، عدّل الأبعاد والفلاتر والقص، وصدّره بجودة تصل إلى 4K مع حفظ مقاطعك في خانة «مقاطعي المحفوظة».
       </p>
 
       <div class="hero-actions">
@@ -44,21 +46,20 @@
         <h2>جلب الفيديو من رابط</h2>
         <span class="source-badge">سريع</span>
       </div>
-
       <form id="download-form" class="download-form">
         <input
           id="video-url"
           type="url"
-          placeholder="الصق رابط الفيديو هنا..."
+          placeholder="الصق رابط الفيديو هنا (تيك توك، إنستغرام، يوتيوب، أو رابط مباشر)..."
           required
         />
         <button class="btn-primary" type="submit">جلب</button>
       </form>
-
       <p id="status" class="status"></p>
-
       <div id="result" class="result hidden">
         <h3 id="video-title">معاينة الفيديو</h3>
+        <!-- ✅ شارة تعرض الدقة الحقيقية المسحوبة من الرابط (تعبّأ من extract.js المعدل) -->
+        <span id="video-quality-badge" class="source-badge hidden" style="margin-top:6px;"></span>
         <video id="video-preview" controls playsinline></video>
         <div class="result-actions">
           <a id="download-link" class="btn-secondary" download>تنزيل</a>
@@ -85,7 +86,7 @@
         </div>
 
         <button id="auto-enhance-btn" class="btn-accent" type="button">
-          ✨ تحسين تلقائي للجودة (ألوان + حدة + تباين)
+          ✨ تحسين تلقائي خارق (ألوان 4K + حدة + تباين)
         </button>
 
         <div class="controls-grid">
@@ -118,6 +119,29 @@
           </div>
         </div>
 
+        <!-- ✅ جديد: أزرار جودة التصدير (بنفس تصميم الأبعاد والفلاتر) -->
+        <div class="group">
+          <span class="group-label">جودة التصدير</span>
+          <div id="quality-chips-row" class="chips">
+            <button class="chip chip-quality" type="button" data-quality="4k-ultra">
+              4K ألترا 💎
+              <small style="display:block;font-size:.68rem;opacity:.75;">263 MB/دقيقة — أبطأ</small>
+            </button>
+            <button class="chip chip-quality active" type="button" data-quality="1080-high">
+              1080p عالي ✨
+              <small style="display:block;font-size:.68rem;opacity:.75;">150 MB/دقيقة — موصى به</small>
+            </button>
+            <button class="chip chip-quality" type="button" data-quality="720-med">
+              720p متوسط ⚡
+              <small style="display:block;font-size:.68rem;opacity:.75;">60 MB/دقيقة — سريع</small>
+            </button>
+            <button class="chip chip-quality" type="button" data-quality="480-light">
+              480p خفيف 🪶
+              <small style="display:block;font-size:.68rem;opacity:.75;">26 MB/دقيقة — أسرع شيء</small>
+            </button>
+          </div>
+        </div>
+
         <div class="trim-box">
           <span class="group-label">القص الزمني</span>
           <div class="trim-inputs">
@@ -137,7 +161,6 @@
           <button id="export-btn" class="btn-primary" type="button">تصدير المقطع</button>
           <button id="reset-btn" class="btn-ghost" type="button">إعادة ضبط</button>
         </div>
-
         <p id="export-status" class="status"></p>
       </div>
     </section>
@@ -160,16 +183,13 @@
         </div>
         <button id="auth-close-btn" class="btn-ghost" type="button" aria-label="إغلاق">✕</button>
       </div>
-
       <div class="oauth-list">
         <button type="button" class="oauth-btn oauth-google" data-provider="google">
           <span class="oauth-icon">G</span>
           <span>متابعة باستخدام Google</span>
         </button>
       </div>
-
       <div class="auth-divider"><span>أو عبر البريد الإلكتروني</span></div>
-
       <form id="auth-form" method="dialog">
         <label>
           البريد الإلكتروني
@@ -187,6 +207,20 @@
       </form>
     </div>
   </dialog>
+
+  <!-- ✅ جديد: فلاتر الشحذ الحقيقية (Unsharp Mask) — يستخدمها الكانفاس والمعاينة -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <filter id="hq-sharpen">
+        <feConvolveMatrix order="3" preserveAlpha="true"
+          kernelMatrix="0 -0.5 0  -0.5 3 -0.5  0 -0.5 0"/>
+      </filter>
+      <filter id="hq-sharpen-strong">
+        <feConvolveMatrix order="3" preserveAlpha="true"
+          kernelMatrix="0 -0.9 0  -0.9 4.6 -0.9  0 -0.9 0"/>
+      </filter>
+    </defs>
+  </svg>
 
   <script src="./app.js"></script>
 </body>

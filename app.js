@@ -269,10 +269,9 @@ async function fetchCloudClips() {
   if (error) throw error;
   return await Promise.all(
     (data || []).map(async (row) => {
-      // ✅ رابط موقّع صالح 7 أيام بدل ساعة — الفيديوهات لم تعد تنكسر
       const { data: signed } = await supabaseClient.storage
         .from(CLIPS_BUCKET)
-        .createSignedUrl(row.storage_path, 604800);
+        .createSignedUrl(row.storage_path, 3600);
       return {
         id: row.id,
         storagePath: row.storage_path,
@@ -454,13 +453,11 @@ function revokeExportUrls() {
 async function loadSavedExports() {
   ensureExportsPanel();
   revokeExportUrls();
-  let cloudItems = [];
-  let localItems = [];
-  // ✅ الإصلاح: لم نعد نرجع مبكراً بعد السحابة — كان يخفي المقاطع المحلية
-  //    بعد كل تحديث! الآن نجلب السحابة والمحلي معاً وندمجهما.
   if (currentUser && supabaseClient) {
     try {
-      cloudItems = await fetchCloudClips();
+      sessionExports = await fetchCloudClips();
+      renderExportsVault();
+      return;
     } catch {
       if (exportStatus) {
         exportStatus.textContent = "تعذر تحميل المقاطع السحابية؛ تم عرض المقاطع المحلية.";
@@ -469,7 +466,7 @@ async function loadSavedExports() {
   }
   try {
     const records = await dbGetAllClips();
-    localItems = records
+    sessionExports = records
       .filter((r) => r && r.blob instanceof Blob)
       .map((r) => ({
         id: r.id,
@@ -481,17 +478,8 @@ async function loadSavedExports() {
         isCloud: false,
       }));
   } catch {
-    localItems = [];
+    sessionExports = [];
   }
-  const seen = new Set();
-  sessionExports = [...cloudItems, ...localItems]
-    .filter((item) => {
-      if (seen.has(item.id)) return false; // منع التكرار
-      seen.add(item.id);
-      return true;
-    })
-    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-    .slice(0, MAX_SAVED_CLIPS);
   renderExportsVault();
 }
 
@@ -766,8 +754,6 @@ const speeds = [0.5, 1, 1.5, 2];
 let speedIndex = 1;
 let activeFilter = "none";
 let activeRatio = "original";
-// ✅ وضع تعبئة المقاسات المختلفة: blur = ضبابية خلفية (الإطار كامل بدون قص)
-let cropMode = "blur";
 let panX = 0;
 let isComparing = false;
 let trimActive = false;
@@ -836,37 +822,6 @@ function bindQualityChips() {
 function ensureExtraControls() {
   if (!studioWorkspace) return;
   ensureExportsPanel();
-  // ✅ صف أزرار «وضع التعبئة» — يظهر فوق زر التصدير دائماً
-  if (!document.getElementById("crop-mode-row")) {
-    const row = document.createElement("div");
-    row.id = "crop-mode-row";
-    row.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,0.05);";
-    const lbl = document.createElement("span");
-    lbl.textContent = "وضع التعبئة:";
-    lbl.style.cssText = "font-size:0.85rem;color:#a6b0bf;white-space:nowrap;";
-    row.appendChild(lbl);
-    [
-      { id: "blur", label: "ضبابي (كامل بدون قص) 🖼️" },
-      { id: "crop", label: "قص كامل" },
-      { id: "fit", label: "كامل بدون قص" },
-    ].forEach((m) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip";
-      chip.dataset.cropMode = m.id;
-      chip.textContent = m.label;
-      chip.addEventListener("click", () => {
-        cropMode = m.id;
-        syncCropChips();
-        savePrefs();
-        applyVisuals();
-      });
-      row.appendChild(chip);
-    });
-    (exportBtn?.parentElement || studioWorkspace)?.insertBefore(row, exportBtn || null);
-    syncCropChips();
-  }
   if (!quickTrimRow && previewTrimBtn?.parentElement) {
     quickTrimRow = document.createElement("div");
     quickTrimRow.id = "quick-trim-row";
@@ -949,12 +904,6 @@ function ensureExtraControls() {
   }
 }
 
-function syncCropChips() {
-  document.querySelectorAll("#crop-mode-row .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.cropMode === cropMode);
-  });
-}
-
 function updatePanLabel() {
   if (!panValueLabel) return;
   if (panX === 0) panValueLabel.textContent = "وسط (0%)";
@@ -985,7 +934,6 @@ function savePrefs() {
         activeRatio,
         speedIndex,
         panX,
-        cropMode,
         activeExportQuality,
         muted: Boolean(localPreview?.muted),
       })
@@ -1002,7 +950,6 @@ function loadPrefs() {
     if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) activeRatio = prefs.activeRatio;
     if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) speedIndex = prefs.speedIndex;
     if (typeof prefs.panX === "number") panX = Math.max(-100, Math.min(100, prefs.panX));
-    if (["blur", "crop", "fit"].includes(prefs.cropMode)) cropMode = prefs.cropMode;
     if (prefs.activeExportQuality && EXPORT_QUALITY_PRESETS[prefs.activeExportQuality]) {
       activeExportQuality = prefs.activeExportQuality;
     }
@@ -1028,7 +975,6 @@ function syncChipStates() {
   }
   if (panSlider) panSlider.value = String(panX);
   updatePanLabel();
-  syncCropChips();
   if (speedBtn) speedBtn.textContent = `السرعة: ${speeds[speedIndex]}x`;
   if (muteBtn && localPreview) {
     muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
@@ -1052,9 +998,7 @@ function applyVisuals() {
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
   // ✅ ألوان + شحذ حقيقي في المعاينة
   localPreview.style.filter = buildFilterString(activeFilter);
-  // ✅ المعاينة تطابق التصدير: في وضع القص فقط نعرض مقصوصاً، وفي الضبابي/الكامل نعرض الإطار كاملاً
-  localPreview.style.objectFit =
-    activeRatio === "original" || cropMode !== "crop" ? "contain" : "cover";
+  localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
   localPreview.style.objectPosition = `${posX}% 50%`;
   if (previewShell) {
     previewShell.style.aspectRatio = activeRatio === "original" ? "auto" : activeRatio;
@@ -1211,8 +1155,7 @@ function getCanvasSize(vw, vh, ratio, quality = activeExportQuality) {
   let w = srcW;
   let h = srcH;
   if (ratio === "9/16") {
-    // ✅ سقف ارتفاع 2560 للـ 4K (منصات الريلز بحد أقصى ~2560) بدل 3840 الضخمة
-    h = Math.min(preset.maxSide, quality === "4k-ultra" ? 2560 : 1920);
+    h = Math.min(preset.maxSide, quality === "4k-ultra" ? 3840 : 1920);
     w = Math.round((h * 9) / 16);
   } else if (ratio === "1/1") {
     w = h = Math.min(preset.maxSide, quality === "4k-ultra" ? 2160 : 1440);
@@ -1220,7 +1163,6 @@ function getCanvasSize(vw, vh, ratio, quality = activeExportQuality) {
     w = Math.min(preset.maxSide, quality === "4k-ultra" ? 3840 : 1920);
     h = Math.round((w * 9) / 16);
   } else {
-    // ✅ المقاس الأصلي: لا نكبّر أبداً فوق أبعاد المصدر (التكبير يقلل الجودة فعلياً)
     const maxDim = Math.max(srcW, srcH);
     if (maxDim > preset.maxSide) {
       const scale = preset.maxSide / maxDim;
@@ -1458,18 +1400,8 @@ exportBtn?.addEventListener("click", async () => {
     const rot90 = rotation % 180 !== 0;
     const targetW = rot90 ? h : w;
     const targetH = rot90 ? w : h;
-
-    // ✅ وضع التعبئة الضبابية: خلفية ضبابية بنفس الفيديو + الإطار الكامل بدون قص أي تفاصيل
-    if (activeRatio !== "original" && cropMode === "blur") {
-      const bgScale = Math.max(targetW / vw, targetH / vh);
-      ctx.filter = "blur(28px) brightness(0.6) saturate(1.1)";
-      ctx.drawImage(localPreview, -vw * bgScale / 2, -vh * bgScale / 2, vw * bgScale, vh * bgScale);
-      ctx.filter = buildFilterString(activeFilter); // أعد فلتر الوجهة الحقيقي
-    }
-
-    // ✅ الوضع الافتراضي الجديد: «احتواء كامل» بدل القص — لا تفصيل يضيع أبداً
     const scale =
-      activeRatio === "original" || cropMode !== "crop"
+      activeRatio === "original"
         ? Math.min(targetW / vw, targetH / vh)
         : Math.max(targetW / vw, targetH / vh);
     const dw = vw * scale;

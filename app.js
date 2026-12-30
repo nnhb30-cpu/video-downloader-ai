@@ -1,3 +1,10 @@
+/* ============================================================
+   A Studio — app.js النهائي الكامل (التسليم الأخير)
+   يدمج: أزرار الجودة الشغالة + الشحذ الحقيقي + تسريع التصدير
+        + إصلاح الرفع السحابي + إشعار التحديث + شارة الدقة
+   استبدل به محتوى app.js الحالي بالكامل، ثم ارفع CACHE_VERSION
+   في sw.js إلى v11 وانشر على Vercel.
+   ============================================================ */
 const tabDownloader = document.getElementById("tab-downloader");
 const tabStudio = document.getElementById("tab-studio");
 const panelDownloader = document.getElementById("panel-downloader");
@@ -195,20 +202,35 @@ async function dbDeleteClip(id) {
   });
 }
 
-// ---------- دوال التخزين السحابي (Supabase) ----------
+// ---------- دوال التخزين السحابي (Supabase) — مُحصّنة ----------
 async function uploadClipToCloud(blob, filename, sourceLabel) {
   if (!currentUser || !supabaseClient) {
-    throw new Error("غير مسجل الدخول");
+    throw new Error("سجّل الدخول أولاً لحفظ المقاطع في السحابة");
+  }
+  // ✅ فحص الحجم قبل الرفع (حد الخطة المجانية 50MB)
+  const sizeMB = blob.size / (1024 * 1024);
+  if (sizeMB > 49) {
+    throw new Error(
+      "الملف كبير (" + sizeMB.toFixed(1) + "MB) — حد Supabase المجاني 50MB. " +
+      "اختر جودة «720p متوسط» أو «480p خفيف» ثم صدّر مجدداً."
+    );
   }
   const safeName = filename.replace(/[^\w.\-]/g, "_");
   const storagePath = `${currentUser.id}/${Date.now()}-${safeName}`;
   const { error: uploadError } = await supabaseClient.storage
     .from(CLIPS_BUCKET)
     .upload(storagePath, blob, {
-      contentType: blob.type || "video/mp4",
+      contentType: blob.type || "video/webm",
       upsert: false,
     });
-  if (uploadError) throw uploadError;
+  if (uploadError) {
+    // ✅ رسالة الخطأ الحقيقية بدل «فشل» مبهمة
+    throw new Error(
+      "فشل رفع التخزين: " +
+      (uploadError.message || uploadError.error_description ||
+        "تحقق من سياسات Storage في لوحة Supabase")
+    );
+  }
   const { data, error: insertError } = await supabaseClient
     .from("clips")
     .insert({
@@ -219,7 +241,9 @@ async function uploadClipToCloud(blob, filename, sourceLabel) {
     })
     .select()
     .single();
-  if (insertError) throw insertError;
+  if (insertError) {
+    throw new Error("فشل تسجيل المقطع في الجدول: " + insertError.message);
+  }
   const { data: signed } = await supabaseClient.storage
     .from(CLIPS_BUCKET)
     .createSignedUrl(storagePath, 3600);
@@ -296,7 +320,7 @@ function readLink(text) {
   }
 }
 
-// ---------- جلب الفيديو من الرابط ----------
+// ---------- جلب الفيديو من الرابط + شارة الدقة الفعلية ----------
 const form = document.getElementById("download-form");
 const urlInput = document.getElementById("video-url");
 const statusEl = document.getElementById("status");
@@ -307,6 +331,18 @@ const downloadLink = document.getElementById("download-link");
 const sendToStudioBtn = document.getElementById("send-to-studio-btn");
 let currentExtractedUrl = "";
 
+// ✅ تعرض الدقة الحقيقية للفيديو المسحوب (تعرف فوراً إذا المنصة ضغطته)
+function updateQualityBadge(text) {
+  const badge = document.getElementById("video-quality-badge");
+  if (!badge) return;
+  if (text) {
+    badge.textContent = text;
+    badge.classList.remove("hidden");
+  } else {
+    badge.classList.add("hidden");
+  }
+}
+
 form?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const url = readLink(urlInput.value);
@@ -314,8 +350,22 @@ form?.addEventListener("submit", async (e) => {
   urlInput.value = url;
   statusEl.textContent = "جارٍ جلب الفيديو بأعلى دقة متوفرة...";
   resultEl.classList.add("hidden");
+  updateQualityBadge("");
   previewEl.removeAttribute("src");
   previewEl.load();
+
+  // عند اكتمال تحميل المعاينة: اقرأ الدقة الفعلية من الفيديو نفسه
+  previewEl.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (previewEl.videoWidth) {
+        updateQualityBadge(
+          "🎞️ الدقة الفعلية المسحوبة: " + previewEl.videoWidth + "×" + previewEl.videoHeight
+        );
+      }
+    },
+    { once: true }
+  );
 
   try {
     const res = await fetch("/api/extract", {
@@ -342,6 +392,10 @@ form?.addEventListener("submit", async (e) => {
     const filename = data.filename || "a-studio-video.mp4";
     downloadLink.setAttribute("download", filename);
     resultEl.classList.remove("hidden");
+    // إذا الخادم أرسل معلومات الدقة، اعرضها فوراً
+    if (data.quality || data.resolution) {
+      updateQualityBadge("🎞️ الدقة من الخادم: " + (data.quality || data.resolution));
+    }
     try {
       const blobRes = await fetch(videoUrl);
       if (blobRes.ok) {
@@ -557,7 +611,7 @@ function renderExportsVault() {
     vid.controls = true;
     vid.playsInline = true;
     vid.style.cssText = "width:92px;height:140px;object-fit:cover;border-radius:10px;background:#000;";
-    const badgeText = item.isCloud ? "سحابي (معزول)" : "محلي (4K)";
+    const badgeText = item.isCloud ? "سحابي (معزول)" : "محلي";
     const meta = document.createElement("div");
     meta.innerHTML = `
       <div style="font-weight:700;">${item.filename}</div>
@@ -625,7 +679,7 @@ function renderExportsVault() {
   });
 }
 
-// ---------- الاستوديو المحلي المطور ----------
+// ---------- الاستوديو المحلي ----------
 const localFileInput = document.getElementById("local-file");
 const sourceBadge = document.getElementById("source-badge");
 const studioWorkspace = document.getElementById("studio-workspace");
@@ -644,7 +698,7 @@ const exportBtn = document.getElementById("export-btn");
 const exportStatus = document.getElementById("export-status");
 const resetBtn = document.getElementById("reset-btn");
 
-// ✅ ترقية الفلاتر لتعطي تباين ونقاء حقيقيين (Crystal 4K)
+// ✅ فلاتر Crystal 4K — تباين وتشبع سينمائي حقيقي
 const FILTERS = {
   none: "none",
   auto: "contrast(1.18) saturate(1.22) brightness(1.04)",
@@ -653,6 +707,46 @@ const FILTERS = {
   warm: "contrast(1.14) saturate(1.18) brightness(1.15) sepia(0.12)",
   cool: "contrast(1.16) saturate(1.10) brightness(1.02) hue-rotate(190deg)",
 };
+
+// ---------- ✅ الشحذ الحقيقي (Unsharp Mask) — يغيّر الجودة فعلياً ----------
+function ensureSharpenSvg() {
+  if (document.getElementById("hq-sharpen")) return;
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", "0");
+  svg.setAttribute("height", "0");
+  svg.style.position = "absolute";
+  svg.innerHTML =
+    '<defs>' +
+    '<filter id="hq-sharpen">' +
+    '<feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -0.5 0  -0.5 3 -0.5  0 -0.5 0"/>' +
+    '</filter>' +
+    '<filter id="hq-sharpen-strong">' +
+    '<feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -0.9 0  -0.9 4.6 -0.9  0 -0.9 0"/>' +
+    '</filter>' +
+    '</defs>';
+  document.body.appendChild(svg);
+}
+
+function isSharpenSupported() {
+  try {
+    const c = document.createElement("canvas").getContext("2d");
+    c.filter = "url(#hq-sharpen)";
+    return c.filter !== "none" && c.filter !== "";
+  } catch {
+    return false;
+  }
+}
+
+let SHARPEN_OK = false;
+
+// يبني سلسلة الفلتر: ألوان + شحذ حقيقي معاً
+function buildFilterString(filterKey) {
+  const color =
+    FILTERS[filterKey] && FILTERS[filterKey] !== "none" ? FILTERS[filterKey] + " " : "";
+  const sharpen = SHARPEN_OK ? "url(#hq-sharpen-strong)" : "";
+  return (color + sharpen).trim() || "none";
+}
 
 let rotation = 0;
 let flipped = false;
@@ -673,6 +767,57 @@ let progressBar = document.getElementById("export-progress-bar");
 let cancelExportBtn = document.getElementById("cancel-export-btn");
 let quickTrimRow = document.getElementById("quick-trim-row");
 let cancelCurrentExport = null;
+
+// ---------- ✅ درجات الجودة — مفاتيحها مطابقة لأزرار index.html ----------
+const EXPORT_QUALITY_PRESETS = {
+  "4k-ultra": {
+    label: "4K ألترا 💎", maxSide: 3840, fps: 60,
+    videoBitsPerSecond: 35_000_000, audioBitsPerSecond: 320_000,
+    speedNote: "أبطأ — أقصى نقاء سينمائي",
+  },
+  "1080-high": {
+    label: "1080p عالي ✨", maxSide: 1920, fps: 60,
+    videoBitsPerSecond: 20_000_000, audioBitsPerSecond: 256_000,
+    speedNote: "موصى به — توازن مثالي",
+  },
+  "720-med": {
+    label: "720p متوسط ⚡", maxSide: 1280, fps: 30,
+    videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 192_000,
+    speedNote: "سريع — حجم معقول",
+  },
+  "480-light": {
+    label: "480p خفيف 🪶", maxSide: 854, fps: 30,
+    videoBitsPerSecond: 3_500_000, audioBitsPerSecond: 128_000,
+    speedNote: "أسرع شيء — حجم صغير",
+  },
+};
+let activeExportQuality = "1080-high";
+
+// ✅ ربط أزرار الجودة الموجودة في index.html
+function syncQualityButtons() {
+  document.querySelectorAll("#quality-chips-row .chip[data-quality]").forEach((c) => {
+    c.classList.toggle("active", c.dataset.quality === activeExportQuality);
+  });
+}
+
+function bindQualityChips() {
+  document.querySelectorAll("#quality-chips-row .chip[data-quality]").forEach((chip) => {
+    if (chip.dataset.bound === "1") return; // منع تكرار المستمعين
+    chip.dataset.bound = "1";
+    chip.addEventListener("click", () => {
+      const key = chip.dataset.quality;
+      const tier = EXPORT_QUALITY_PRESETS[key];
+      if (!tier) return;
+      activeExportQuality = key;
+      syncQualityButtons();
+      savePrefs();
+      if (exportStatus) {
+        exportStatus.textContent = "الجودة المختارة: " + tier.label + " — " + tier.speedNote;
+      }
+    });
+  });
+  syncQualityButtons();
+}
 
 function ensureExtraControls() {
   if (!studioWorkspace) return;
@@ -779,6 +924,7 @@ function setExportProgress(percent, text = "") {
   progressBar.style.width = `${clamped.toFixed(0)}%`;
 }
 
+// ✅ يحفظ اختيار الجودة مع باقي التفضيلات
 function savePrefs() {
   try {
     localStorage.setItem(
@@ -788,6 +934,7 @@ function savePrefs() {
         activeRatio,
         speedIndex,
         panX,
+        activeExportQuality,
         muted: Boolean(localPreview?.muted),
       })
     );
@@ -803,6 +950,9 @@ function loadPrefs() {
     if (["original", "9/16", "1/1", "16/9"].includes(prefs.activeRatio)) activeRatio = prefs.activeRatio;
     if (typeof prefs.speedIndex === "number" && speeds[prefs.speedIndex]) speedIndex = prefs.speedIndex;
     if (typeof prefs.panX === "number") panX = Math.max(-100, Math.min(100, prefs.panX));
+    if (prefs.activeExportQuality && EXPORT_QUALITY_PRESETS[prefs.activeExportQuality]) {
+      activeExportQuality = prefs.activeExportQuality;
+    }
     if (localPreview && typeof prefs.muted === "boolean") localPreview.muted = prefs.muted;
   } catch {}
 }
@@ -829,6 +979,7 @@ function syncChipStates() {
   if (muteBtn && localPreview) {
     muteBtn.textContent = localPreview.muted ? "تفعيل الصوت" : "كتم الصوت";
   }
+  syncQualityButtons();
 }
 
 function applyVisuals() {
@@ -845,7 +996,8 @@ function applyVisuals() {
   const scaleX = flipped ? -1 : 1;
   const posX = 50 - panX * 0.5;
   localPreview.style.transform = `rotate(${rotation}deg) scaleX(${scaleX})`;
-  localPreview.style.filter = FILTERS[activeFilter] || "none";
+  // ✅ ألوان + شحذ حقيقي في المعاينة
+  localPreview.style.filter = buildFilterString(activeFilter);
   localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
   localPreview.style.objectPosition = `${posX}% 50%`;
   if (previewShell) {
@@ -995,30 +1147,20 @@ compareBtn?.addEventListener("click", () => {
 
 resetBtn?.addEventListener("click", resetEdits);
 
-// ---------- التصدير المحلي (Canvas + MediaRecorder بجودة فائقة 4K) ----------
-const EXPORT_QUALITY_PRESETS = {
-  "4k":     { maxSide: 3840, fps: 60, videoBitsPerSecond: 35_000_000 }, // 35 Mbps ألترا 4K كريستال
-  original: { maxSide: 4096, fps: 60, videoBitsPerSecond: 28_000_000 }, // 28 Mbps ماستر
-  "1080p":  { maxSide: 1920, fps: 60, videoBitsPerSecond: 22_000_000 }, // 22 Mbps عالي
-  "720p":   { maxSide: 1280, fps: 30, videoBitsPerSecond: 10_000_000 }, // 10 Mbps سريع
-};
-
-let activeExportQuality = "4k"; // الجودة الافتراضية أصبحت 4K فائقة النقاء!
-
+// ---------- التصدير المحلي (Canvas + MediaRecorder بجودة فائقة) ----------
 function getCanvasSize(vw, vh, ratio, quality = activeExportQuality) {
-  const preset = EXPORT_QUALITY_PRESETS[quality] || EXPORT_QUALITY_PRESETS["4k"] || EXPORT_QUALITY_PRESETS["1080p"];
+  const preset = EXPORT_QUALITY_PRESETS[quality] || EXPORT_QUALITY_PRESETS["1080-high"];
   const srcW = vw || 1920;
   const srcH = vh || 1080;
   let w = srcW;
   let h = srcH;
-
   if (ratio === "9/16") {
-    h = Math.min(preset.maxSide, quality === "4k" ? 3840 : 1920);
+    h = Math.min(preset.maxSide, quality === "4k-ultra" ? 3840 : 1920);
     w = Math.round((h * 9) / 16);
   } else if (ratio === "1/1") {
-    w = h = Math.min(preset.maxSide, quality === "4k" ? 2160 : 1440);
+    w = h = Math.min(preset.maxSide, quality === "4k-ultra" ? 2160 : 1440);
   } else if (ratio === "16/9") {
-    w = Math.min(preset.maxSide, quality === "4k" ? 3840 : 1920);
+    w = Math.min(preset.maxSide, quality === "4k-ultra" ? 3840 : 1920);
     h = Math.round((w * 9) / 16);
   } else {
     const maxDim = Math.max(srcW, srcH);
@@ -1046,24 +1188,23 @@ function getSupportedMimeType() {
   return candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
 }
 
-// ✅ دالة التسجيل المحصنة التي تمنع هبوط الجودة العشوائي إلى 2.5Mbps
-function createRecorder(stream, preferredMimeType, videoBitsPerSecond = 35_000_000) {
+// ✅ دالة التسجيل المحصنة — لا تسقط أبداً إلى ضغط المتصفح الضعيف
+function createRecorder(stream, preferredMimeType, videoBitsPerSecond = 35_000_000, audioBitsPerSecond = 320_000) {
   const mime = preferredMimeType || "video/webm;codecs=vp9,opus";
   try {
     const recorder = new MediaRecorder(stream, {
       mimeType: mime,
       videoBitsPerSecond: videoBitsPerSecond,
-      audioBitsPerSecond: 320_000,
+      audioBitsPerSecond: audioBitsPerSecond,
     });
     return { recorder, mimeType: recorder.mimeType || mime };
   } catch (e1) {
     console.warn("تراجع لخيار آمن مع الحفاظ على البت ريت:", e1);
   }
-
   try {
     const recorder = new MediaRecorder(stream, {
       videoBitsPerSecond: videoBitsPerSecond,
-      audioBitsPerSecond: 192_000,
+      audioBitsPerSecond: Math.min(audioBitsPerSecond, 192_000),
     });
     return { recorder, mimeType: recorder.mimeType || "video/webm" };
   } catch (e2) {
@@ -1086,7 +1227,6 @@ exportBtn?.addEventListener("click", async () => {
     if (exportStatus) exportStatus.textContent = "متصفحك لا يدعم التصدير المباشر عبر MediaRecorder.";
     return;
   }
-
   const vw = localPreview.videoWidth;
   const vh = localPreview.videoHeight;
   if (!vw || !vh) {
@@ -1100,11 +1240,12 @@ exportBtn?.addEventListener("click", async () => {
   const end = duration ? Math.min(duration, Math.max(start + 0.2, rawEnd)) : Math.max(start + 0.2, rawEnd);
   const span = Math.max(0.2, end - start);
 
-  const preset = EXPORT_QUALITY_PRESETS[activeExportQuality] || EXPORT_QUALITY_PRESETS["4k"] || EXPORT_QUALITY_PRESETS["1080p"];
+  const preset = EXPORT_QUALITY_PRESETS[activeExportQuality] || EXPORT_QUALITY_PRESETS["1080-high"];
   const { w, h } = getCanvasSize(vw, vh, activeRatio, activeExportQuality);
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
+  // ✅ سياق متسارع متجاوز لمزامنة الشاشة البطيئة
   const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
 
   if (!ctx || typeof canvas.captureStream !== "function") {
@@ -1112,7 +1253,6 @@ exportBtn?.addEventListener("click", async () => {
     return;
   }
 
-  // ✅ تفعيل أعلى جودة تنعيم هندسية لمنع بكسلة الكانفاس
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
 
@@ -1142,7 +1282,12 @@ exportBtn?.addEventListener("click", async () => {
   let recorder;
   let usedMimeType = "";
   try {
-    const created = createRecorder(combinedStream, getSupportedMimeType(), preset.videoBitsPerSecond);
+    const created = createRecorder(
+      combinedStream,
+      getSupportedMimeType(),
+      preset.videoBitsPerSecond,
+      preset.audioBitsPerSecond
+    );
     recorder = created.recorder;
     usedMimeType = created.mimeType;
   } catch {
@@ -1189,11 +1334,14 @@ exportBtn?.addEventListener("click", async () => {
     }
 
     const ext = usedMimeType.includes("mp4") ? "mp4" : "webm";
-    const filename = `a-studio-edited-${activeExportQuality}-UltraHD.${ext}`;
-    await addToExportsVault(blob, filename, `تصدير فائق النقاء (${activeExportQuality})`);
+    const sizeMB = (blob.size / (1024 * 1024)).toFixed(1);
+    const filename = `a-studio-${activeExportQuality}.${ext}`;
+    await addToExportsVault(blob, filename, `تصدير ${preset.label} (${sizeMB}MB)`);
     const destText = currentUser ? "السحابة ومقاطعي المحفوظة" : "خانة «مقاطعي المحفوظة»";
-    setExportProgress(100, `تم التصدير بجودة ${activeExportQuality} وإضافته إلى ${destText}.${audioWarning}`);
-
+    setExportProgress(
+      100,
+      `تم التصدير بجودة ${preset.label} — حجم الملف ${sizeMB}MB — أُضيف إلى ${destText}.${audioWarning}`
+    );
     setTimeout(() => {
       if (!isExporting && progressWrap && progressBar) {
         progressWrap.style.display = "none";
@@ -1232,7 +1380,10 @@ exportBtn?.addEventListener("click", async () => {
   cancelExportBtn?.classList.remove("hidden");
 
   const longNote = span > 60 ? " (مقطع طويل — يمكنك الإلغاء بأي وقت)" : "";
-  setExportProgress(0, `جارٍ التصدير المحلي بدقة ${activeExportQuality} (0%) — متبقي ~${span.toFixed(1)} ث${longNote}`);
+  setExportProgress(
+    0,
+    `جارٍ التصدير بجودة ${preset.label} (0%) — متبقي ~${span.toFixed(1)} ث${longNote}`
+  );
 
   function drawFrame() {
     ctx.save();
@@ -1240,7 +1391,8 @@ exportBtn?.addEventListener("click", async () => {
     ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.filter = FILTERS[activeFilter] || "none";
+    // ✅ ألوان + شحذ حقيقي في إطار التصدير
+    ctx.filter = buildFilterString(activeFilter);
     ctx.translate(w / 2, h / 2);
     ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(flipped ? -1 : 1, 1);
@@ -1262,6 +1414,7 @@ exportBtn?.addEventListener("click", async () => {
     ctx.restore();
   }
 
+  // ✅ حلقة الرسم السريعة: ترسم فقط عند وصول إطار جديد من كرت الشاشة
   function loop() {
     if (!isExporting || finalized) return;
     try {
@@ -1276,14 +1429,22 @@ exportBtn?.addEventListener("click", async () => {
     const elapsed = Math.max(0, Math.min(span, localPreview.currentTime - start));
     const pct = (elapsed / span) * 100;
     const rem = Math.max(0, end - localPreview.currentTime);
-    setExportProgress(pct, `جارٍ الرندر بدقة ${activeExportQuality} (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`);
+    setExportProgress(
+      pct,
+      `جارٍ الرندر بجودة ${preset.label} (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`
+    );
 
     if (localPreview.currentTime >= end || localPreview.ended) {
       localPreview.pause();
       if (recorder.state !== "inactive") recorder.stop();
       return;
     }
-    rafId = requestAnimationFrame(loop);
+
+    if (typeof localPreview.requestVideoFrameCallback === "function") {
+      rafId = localPreview.requestVideoFrameCallback(loop);
+    } else {
+      rafId = requestAnimationFrame(loop);
+    }
   }
 
   try {
@@ -1308,11 +1469,32 @@ exportBtn?.addEventListener("click", async () => {
   }
 });
 
+// ---------- الإقلاع: جهّز الشحذ + اربط الأزرار + حمّل الحساب ----------
 window.addEventListener("DOMContentLoaded", async () => {
+  ensureSharpenSvg();
+  SHARPEN_OK = isSharpenSupported();
+  bindQualityChips();
   await initSupabaseAuth();
   await loadSavedExports();
 });
 
+// ---------- Service Worker + إشعار التحديث التلقائي ----------
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
+
+  // ✅ تنبيه ذهبي يظهر عند كل نسخة جديدة تنشرها
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data && event.data.type === "SW_UPDATED") {
+      const note = document.createElement("div");
+      note.style.cssText =
+        "position:fixed;bottom:18px;left:50%;transform:translateX(-50%);" +
+        "background:linear-gradient(135deg,#f5b700,#ffca28);color:#14171c;" +
+        "font-weight:800;padding:12px 20px;border-radius:14px;z-index:9999;" +
+        "box-shadow:0 10px 30px rgba(0,0,0,.45);font-size:.9rem;text-align:center;";
+      note.textContent =
+        "✨ تم تحديث A Studio (" + event.data.version + ") — أعد تحميل الصفحة لاستلام الجديد";
+      document.body.appendChild(note);
+      setTimeout(() => note.remove(), 7000);
+    }
+  });
 }

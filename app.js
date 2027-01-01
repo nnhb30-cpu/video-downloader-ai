@@ -928,6 +928,11 @@ let trimActive = false;
 let activeObjectUrl = null;
 let isExporting = false;
 let loadedFromExtractor = false;
+let currentSourceFile = null;
+let cloudRenderBtn = null;
+let isCloudRendering = false;
+const WORKER_URL = "https://a-studio-worker.onrender.com";
+const WORKER_MAX_INPUT_BYTES = 35 * 1024 * 1024;
 let panSlider = document.getElementById("pan-x-slider");
 let panValueLabel = document.getElementById("pan-x-value");
 let progressWrap = document.getElementById("export-progress-wrap");
@@ -1062,6 +1067,16 @@ function ensureExtraControls() {
     cancelExportBtn.addEventListener("click", () => {
       cancelCurrentExport?.();
     });
+  }
+  if (!cloudRenderBtn && exportBtn?.parentElement) {
+    cloudRenderBtn = document.createElement("button");
+    cloudRenderBtn.type = "button";
+    cloudRenderBtn.id = "cloud-render-btn";
+    cloudRenderBtn.className = "btn-ghost";
+    cloudRenderBtn.textContent = "☁️ تصيير سحابي MP4 (للمسجلين)";
+    cloudRenderBtn.title = "يرسل المصدر وتعديلاتك الحالية إلى خادم FFmpeg ويحفظ الناتج في مقاطعك السحابية";
+    exportBtn.insertAdjacentElement("afterend", cloudRenderBtn);
+    cloudRenderBtn.addEventListener("click", cloudRender);
   }
   if (!progressWrap && exportStatus) {
     progressWrap = document.createElement("div");
@@ -1215,7 +1230,8 @@ function resetEdits() {
   applyVisuals();
 }
 
-function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false) {
+function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false, sourceFile = null) {
+  currentSourceFile = sourceFile;
   if (!localPreview) return;
   ensureExtraControls();
   loadPrefs();
@@ -1284,7 +1300,7 @@ localFileInput?.addEventListener("change", (e) => {
     studioWorkspace?.classList.remove("hidden");
     return;
   }
-  loadIntoStudio(URL.createObjectURL(file), true, false);
+  loadIntoStudio(URL.createObjectURL(file), true, false, file);
 });
 
 autoEnhanceBtn?.addEventListener("click", () => {
@@ -1366,6 +1382,102 @@ compareBtn?.addEventListener("click", () => {
 });
 
 resetBtn?.addEventListener("click", resetEdits);
+
+// ---------- التصيير السحابي عبر a-studio-worker (Render) ----------
+async function cloudRender() {
+  if (isCloudRendering || isExporting) return;
+  if (!currentUser || !supabaseClient) {
+    if (exportStatus) exportStatus.textContent = "التصيير السحابي للمسجلين فقط؛ سجّل دخولك أولاً أو استخدم التصدير المحلي.";
+    return;
+  }
+  const useExtractorUrl = loadedFromExtractor && isSafeMediaUrl(currentExtractedUrl);
+  if (!useExtractorUrl && !currentSourceFile) {
+    if (exportStatus) exportStatus.textContent = "حمّل فيديو في الاستوديو أولاً (ملف محلي أو من رابط).";
+    return;
+  }
+  if (!useExtractorUrl && currentSourceFile.size > WORKER_MAX_INPUT_BYTES) {
+    if (exportStatus) exportStatus.textContent = "الملف أكبر من 35MB، وهو حد إدخال الخادم؛ قصّه أو استخدم التصدير المحلي.";
+    return;
+  }
+  const cloudCount = sessionExports.filter((i) => i.isCloud).length;
+  if (cloudCount >= MAX_SAVED_CLIPS) {
+    if (exportStatus) exportStatus.textContent = "وصلت مقاطعك السحابية إلى الحد (" + MAX_SAVED_CLIPS + ")؛ احذف مقطعاً أولاً.";
+    return;
+  }
+  isCloudRendering = true;
+  if (cloudRenderBtn) cloudRenderBtn.disabled = true;
+  let uploadedSourcePath = "";
+  try {
+    const { data: sessionData } = await supabaseClient.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    if (!token) throw new Error("انتهت الجلسة؛ سجّل دخولك من جديد.");
+    let storagePath = "";
+    if (!useExtractorUrl) {
+      setExportProgress(10, "جارٍ رفع المصدر إلى حسابك السحابي...");
+      uploadedSourcePath = `${currentUser.id}/source-${Date.now()}-${safeFilename(currentSourceFile.name)}`;
+      const { error: upErr } = await supabaseClient.storage
+        .from("user-clips")
+        .upload(uploadedSourcePath, currentSourceFile, {
+          contentType: currentSourceFile.type || "video/mp4",
+          upsert: false,
+        });
+      if (upErr) throw new Error("تعذر رفع المصدر: " + (upErr.message || "خطأ"));
+      storagePath = uploadedSourcePath;
+    }
+    const duration = Number(localPreview?.duration || 0);
+    const trimStart = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+    let trimEnd = parseFloat(trimEndInput?.value || "0") || 0;
+    if (duration && trimEnd >= duration) trimEnd = 0; // حتى النهاية
+    if (trimEnd > 0 && trimEnd <= trimStart) throw new Error("تحقق من القص: البداية قبل النهاية.");
+    setExportProgress(30, "جارٍ التصيير على الخادم... قد يستغرق أول طلب دقيقة لإيقاظ الخادم المجاني.");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6 * 60 * 1000);
+    let res;
+    try {
+      res = await fetch(WORKER_URL + "/api/render", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + token,
+        },
+        body: JSON.stringify({
+          ...(useExtractorUrl ? { sourceUrl: currentExtractedUrl } : { storagePath }),
+          trimStart,
+          trimEnd,
+          speed: speeds[speedIndex],
+          muted: Boolean(localPreview?.muted),
+          flipped,
+          panX,
+          rotation,
+          ratio: activeRatio,
+          filter: activeFilter,
+          filename: "a-studio-cloud.mp4",
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.clip) {
+      throw new Error(data.error || "فشل التصيير السحابي (" + res.status + ").");
+    }
+    setExportProgress(100, "تم التصيير السحابي وحُفظ الناتج في مقاطعك السحابية ✅");
+    await loadSavedExports();
+  } catch (err) {
+    const msg = err?.name === "AbortError"
+      ? "انتهت مهلة التصيير؛ جرّب مقطعاً أقصر أو أعد المحاولة."
+      : (err?.message || "خطأ غير متوقع");
+    setExportProgress(null, "تعذر التصيير السحابي: " + msg);
+  } finally {
+    if (uploadedSourcePath) {
+      // المصدر المؤقت لا يُحتسب مقطعاً؛ حذفه يحرر الحصة.
+      supabaseClient.storage.from("user-clips").remove([uploadedSourcePath]).catch(() => {});
+    }
+    isCloudRendering = false;
+    if (cloudRenderBtn) cloudRenderBtn.disabled = false;
+  }
+}
 
 // ---------- التصدير المحلي (Canvas + MediaRecorder بجودة فائقة) ----------
 function getCanvasSize(vw, vh, ratio, quality = activeExportQuality) {

@@ -1361,6 +1361,7 @@ document.querySelectorAll("#ratio-chips .chip").forEach((chip) => {
     isComparing = false;
     if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
     activeRatio = chip.dataset.ratio || "original";
+    document.querySelectorAll("#platform-chips .chip").forEach((c) => { c.classList.remove("active"); c.setAttribute("aria-pressed", "false"); });
     savePrefs();
     applyVisuals();
   });
@@ -1383,6 +1384,11 @@ document.querySelectorAll("#platform-chips .chip").forEach((chip) => {
     activeRatio = "9/16";
     activeFilter = "auto";
     activeExportQuality = "1080-high";
+    document.querySelectorAll("#platform-chips .chip").forEach((c) => {
+      const on = c === chip;
+      c.classList.toggle("active", on);
+      c.setAttribute("aria-pressed", String(on));
+    });
     syncQualityButtons();
     savePrefs();
     applyVisuals();

@@ -1531,7 +1531,7 @@ async function cloudRender() {
       data = await res.json().catch(() => ({}));
     }
     if (!data.clip) {
-      throw new Error(data.error || "فشل التصيير السحابي (" + res.status + ").");
+      throw new Error(data.error || "انقطع الاتصال بخادم التصيير قبل الاكتمال؛ أعد المحاولة، وإذا تكرر جرّب مقطعًا أقصر.");
     }
     setExportProgress(100, "تم التصيير السحابي وحُفظ الناتج في مقاطعك السحابية ✅");
     await loadSavedExports();

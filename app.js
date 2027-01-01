@@ -78,8 +78,48 @@ function applyLanguage(lang) {
   if (urlInput) urlInput.placeholder = en ? "Paste a video link (TikTok, Instagram, YouTube, or direct link)..." : "الصق رابط الفيديو هنا (تيك توك، إنستغرام، يوتيوب، أو رابط مباشر)...";
   try { localStorage.setItem("a-studio-lang", lang); } catch {}
 }
+
+// ترجمة رسائل الحالة الديناميكية عند اختيار الإنجليزية
+const EN_PHRASES = [
+  ["جارٍ التصيير على الخادم","Rendering on the server"],
+  ["جارٍ جلب المصدر","Fetching source"],
+  ["جارٍ حفظ الناتج","Saving result"],
+  ["جارٍ رفع المصدر إلى حسابك السحابي...","Uploading source to your cloud account..."],
+  ["جارٍ الرفع...","Uploading..."],
+  ["جارٍ جلب الفيديو بأعلى دقة متوفرة...","Fetching video at the highest available quality..."],
+  ["تم التصيير السحابي وحُفظ الناتج في مقاطعك السحابية ✅","Cloud render complete and saved to your cloud clips ✅"],
+  ["تعذر التصيير السحابي: ","Cloud render failed: "],
+  ["انقطع الاتصال بخادم التصيير قبل الاكتمال؛ أعد المحاولة، وإذا تكرر جرّب مقطعًا أقصر.","Connection to the render server was lost; try again, or use a shorter clip."],
+  ["التصيير السحابي للمسجلين فقط؛ سجّل دخولك أولاً أو استخدم التصدير المحلي.","Cloud rendering is for signed-in users; sign in or use local export."],
+  ["حمّل فيديو في الاستوديو أولاً (ملف محلي أو من رابط).","Load a video in the studio first (local file or link)."],
+  ["سجّل دخولك أولًا حتى نسجل اهتمامك بـPro.","Sign in first so we can register your Pro interest."],
+  ["تم تسجيل اهتمامك بـPro ✅ سنبلغك عند الإطلاق.","Your Pro interest is registered ✅ We'll notify you at launch."],
+  ["تعذر تسجيل الاهتمام الآن؛ حاول لاحقًا.","Could not register interest now; try later."],
+  ["حدث خطأ في الاتصال بالخادم.","Server connection error."],
+  ["خطأ غير متوقع","Unexpected error"],
+  ["سحابي: ","Cloud: "],["الخطة: ","Plan: "],["مجاني","Free"],
+  ["حذف","Delete"],["تنزيل","Download"],["رفع للسحابة","Upload to cloud"],
+  ["سحابي (معزول)","Cloud (private)"],["محلي","Local"],["سحابي","Cloud"],
+  ["إلغاء التصدير","Cancel export"],["جارٍ العمل","Working"],
+  ["✨ تحسين تلقائي خارق (ألوان 4K + حدة + تباين)","✨ Auto enhance (color + sharpness + contrast)"],
+  ["يرسل المصدر وتعديلاتك الحالية إلى خادم FFmpeg ويحفظ الناتج في مقاطعك السحابية","Sends your source and edits to the FFmpeg server and saves the result to your cloud clips"]
+];
+function translateDynamicText(root) {
+  if (document.documentElement.lang !== "en") return;
+  const walker = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach((node) => {
+    let t = node.nodeValue;
+    EN_PHRASES.forEach(([ar, en]) => { if (t.includes(ar)) t = t.split(ar).join(en); });
+    if (t !== node.nodeValue) node.nodeValue = t;
+  });
+}
+new MutationObserver(() => translateDynamicText(document.body))
+  .observe(document.body, { childList: true, subtree: true, characterData: true });
+
 langToggleBtn?.addEventListener("click", () => {
-  applyLanguage(document.documentElement.lang === "en" ? "ar" : "en");
+  applyLanguage(document.documentElement.lang === "en" ? "ar" : "en"); translateDynamicText(document.body);
 });
 try {
   const savedLang = localStorage.getItem("a-studio-lang");

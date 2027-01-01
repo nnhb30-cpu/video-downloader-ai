@@ -3,10 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="A Studio — حمّل الفيديو من الرابط أو جهازك، عدّل الجودة والفلاتر، وصدّره بدقة تصل إلى 4K." />
+  <meta name="description" content="A Studio — حسّن جودة مقاطعك قبل النشر على تيك توك وسناب شات وإنستغرام: تصيير سحابي 1080×1920 بجودة المنصات، تحسين حدة وألوان، وتوحيد صوت. ابدأ مجانًا." />
+  <link rel="canonical" href="https://video-downloader-ai.vercel.app/" />
+  <meta property="og:title" content="A Studio — جودة مقاطع تصمد أمام ضغط المنصات" />
+  <meta property="og:description" content="حسّن مقطعك وصدّره بمواصفات تيك توك وسناب وإنستغرام المثالية. تحرير محلي مجاني وتصيير سحابي بجودة المنصات." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://video-downloader-ai.vercel.app/" />
   <meta name="theme-color" content="#0b0e14" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' blob: https: wss://*.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
-  <title>A Studio — استوديو الفيديو</title>
+  <title>A Studio — تحسين جودة الفيديو لتيك توك وسناب وإنستغرام</title>
   <!-- ✅ جديد: أيقونة الموقع + أيقونة شاشة الآيفون -->
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="manifest" href="./manifest.json" />
@@ -17,7 +22,7 @@
   <main class="page">
     <header class="hero">
       <div class="hero-top">
-        <span class="badge-owner">الاستوديو الشخصي</span>
+        <span class="badge-owner">جودة المنصات</span>
         <div class="brand-mark">A Studio<strong>VIDEO STUDIO</strong></div>
       </div>
 
@@ -29,13 +34,21 @@
         </div>
       </div>
 
-      <h1>جلب الفيديو وتعديله محلياً</h1>
+      <h1>مقطعك بجودة تصمد أمام ضغط تيك توك وسناب وإنستغرام</h1>
       <p class="hero-sub">
-        حمّل الفيديو من الرابط أو ارفعه من جهازك، عدّل الأبعاد والفلاتر والقص، وصدّره بجودة تصل إلى 4K مع حفظ مقاطعك في خانة «مقاطعي المحفوظة».
+        ارفع مقطعك، اختر منصتك، ودع A Studio يحسّن الحدة والألوان ويوحّد الصوت ويصدّر 1080×1920 بمعدل بت عالٍ. التحرير المحلي مجاني، والتصيير السحابي بجودة المنصات للمسجلين.
       </p>
 
       <div class="hero-actions">
-        <button id="hero-studio-btn" class="btn-primary" type="button">فتح الاستوديو / اختيار ملف</button>
+        <button id="hero-studio-btn" class="btn-primary" type="button">ابدأ مجانًا — اختر مقطعك</button>
+        <a class="btn-ghost" href="#pricing-panel" style="text-decoration:none;display:inline-flex;align-items:center;">المجاني وPro</a>
+      </div>
+
+      <div class="chips" aria-label="مزايا" style="margin:12px 0;">
+        <span class="chip">1080×1920 لتيك توك وسناب وريلز</span>
+        <span class="chip">تحسين حدة وألوان وتقليل ضوضاء</span>
+        <span class="chip">توحيد صوت بمعيار المنصات</span>
+        <span class="chip">نسبة تقدم حقيقية</span>
       </div>
 
       <div class="tabs" role="tablist">
@@ -187,6 +200,13 @@
       </div>
       <div id="my-exports-list" style="display:grid;gap:10px;"></div>
     </section>
+    <section class="panel">
+      <div class="panel-head"><h2>أسئلة سريعة</h2></div>
+      <details><summary>هل يرفع A Studio جودة مقطع منخفض الدقة؟</summary><p>يحسّن الحدة والألوان ويصدّر بمواصفات المنصة المثالية حتى يصمد أمام ضغطها، لكنه لا يخلق تفاصيل غير موجودة في الأصل. لأفضل نتيجة استخدم أصلًا 1080p أو أعلى.</p></details>
+      <details><summary>ما الفرق بين المجاني وPro؟</summary><p>المجاني: تحرير وتصدير محلي بلا حدود وتصيير سحابي محدود حتى 720p. Pro: تصيير سحابي بجودة المنصات 1080 و4K وعدد أكبر وأولوية.</p></details>
+      <details><summary>هل مقاطعي خاصة؟</summary><p>المقاطع السحابية في حسابك الخاص ولا يصل إليها غيرك، ويمكنك حذفها متى شئت.</p></details>
+    </section>
+
     <section id="pricing-panel" class="panel">
       <div class="panel-head"><h2>المجاني والمدفوع</h2></div>
       <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));">

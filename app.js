@@ -93,6 +93,24 @@ const authToggleModeBtn = document.getElementById("auth-toggle-mode-btn");
 const authCloseBtn = document.getElementById("auth-close-btn");
 const authErrorEl = document.getElementById("auth-error");
 
+const proInterestBtn = document.getElementById("pro-interest-btn");
+const proInterestStatus = document.getElementById("pro-interest-status");
+proInterestBtn?.addEventListener("click", async () => {
+  if (!currentUser || !supabaseClient) {
+    if (proInterestStatus) proInterestStatus.textContent = "سجّل دخولك أولًا حتى نسجل اهتمامك بـPro.";
+    authModal?.showModal();
+    return;
+  }
+  proInterestBtn.disabled = true;
+  const { error } = await supabaseClient.from("pro_interest").insert({ user_id: currentUser.id });
+  if (!error || error.code === "23505") {
+    if (proInterestStatus) proInterestStatus.textContent = "تم تسجيل اهتمامك بـPro ✅ سنبلغك عند الإطلاق.";
+  } else {
+    if (proInterestStatus) proInterestStatus.textContent = "تعذر تسجيل الاهتمام الآن؛ حاول لاحقًا.";
+    proInterestBtn.disabled = false;
+  }
+});
+
 async function refreshPlanBadge() {
   if (!currentUser || !supabaseClient || !authStatusEl) return;
   try {

@@ -2,7 +2,7 @@
    ارفع CACHE_VERSION مع كل نشر حتى تستلم الأجهزة النسخة الجديدة.
    لا نخزّن إلا ملفات الموقع الثابتة المعروفة: لا فيديوهات، لا ردود
    جزئية (206)، ولا واجهات API. */
-const CACHE_VERSION = "v24";
+const CACHE_VERSION = "v25";
 const CACHE_NAME = "a-studio-abdulelah-" + CACHE_VERSION;
 const ASSETS = [
   "./",

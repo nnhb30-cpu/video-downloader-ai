@@ -1,3 +1,60 @@
+
+// تبديل عربي/إنجليزي للنصوص الرئيسية
+const EN_TEXT = {
+  "جودة المنصات":"Platform quality",
+  "تسجيل الدخول / حساب جديد":"Sign in / Create account",
+  "تسجيل الخروج":"Sign out",
+  "مقطعك بجودة تصمد أمام ضغط تيك توك وسناب وإنستغرام":"Video quality that survives TikTok, Snapchat and Instagram compression",
+  "ارفع مقطعك، اختر منصتك، ودع A Studio يحسّن الحدة والألوان ويوحّد الصوت ويصدّر 1080×1920 بمعدل بت عالٍ. التحرير المحلي مجاني، والتصيير السحابي بجودة المنصات للمسجلين.":"Upload your clip, pick your platform, and let A Studio enhance sharpness and colors, normalize audio, and export 1080×1920 at high bitrate. Local editing is free; cloud rendering is for signed-in users.",
+  "ابدأ مجانًا — اختر مقطعك":"Start free — choose your clip",
+  "المجاني وPro":"Free & Pro",
+  "1080×1920 لتيك توك وسناب وريلز":"1080×1920 for TikTok, Snapchat & Reels",
+  "تحسين حدة وألوان وتقليل ضوضاء":"Sharpness, color & noise enhancement",
+  "توحيد صوت بمعيار المنصات":"Platform-standard audio loudness",
+  "نسبة تقدم حقيقية":"Real render progress",
+  "جلب من رابط":"From a link",
+  "الاستوديو المحلي":"Local studio",
+  "جلب الفيديو من رابط":"Get video from a link",
+  "جلب":"Fetch",
+  "استخدم الأداة للمحتوى الذي تملكه أو لديك حق تنزيله، والتزم بشروط المنصة المصدر.":"Use this tool only for content you own or have the right to download, and follow the source platform's terms.",
+  "اختيار ملف فيديو من جهازك":"Choose a video file from your device",
+  "أسئلة سريعة":"Quick questions",
+  "المجاني والمدفوع":"Free & Pro",
+  "مجاني":"Free",
+  "تحرير وتصدير محلي في متصفحك بلا حدود":"Unlimited local editing & export in your browser",
+  "تصيير سحابي 720p بعدد يومي محدود":"Limited daily 720p cloud renders",
+  "حفظ سحابي حتى 30 مقطعًا":"Cloud storage for up to 30 clips",
+  "Pro — قريبًا":"Pro — coming soon",
+  "تصيير سحابي بجودة المنصات 1080×1920 وتحسين أعمق":"1080×1920 platform-quality cloud rendering with deeper enhancement",
+  "مقاطع أطول وعدد أكبر وأولوية في المعالجة":"Longer clips, more renders, priority processing",
+  "إعدادات تيك توك وسناب وإنستغرام وتوحيد مستوى الصوت":"TikTok, Snapchat & Instagram presets with audio loudness",
+  "المدفوع قيد الإطلاق. سجّل اهتمامك لنعرف الطلب ونبلغك عند الفتح.":"Pro is launching soon. Register your interest and we'll notify you.",
+  "أبلغني عند إطلاق Pro":"Notify me when Pro launches",
+  "وضع الضيف (محلي)":"Guest mode (local)"
+};
+const langToggleBtn = document.getElementById("lang-toggle-btn");
+function applyLanguage(lang) {
+  const en = lang === "en";
+  document.documentElement.lang = en ? "en" : "ar";
+  document.documentElement.dir = en ? "ltr" : "rtl";
+  if (langToggleBtn) langToggleBtn.textContent = en ? "العربية" : "English";
+  document.querySelectorAll("body *").forEach((el) => {
+    if (el.children.length === 0) {
+      const t = el.textContent.trim();
+      if (en && EN_TEXT[t]) { el.dataset.arText = t; el.textContent = EN_TEXT[t]; }
+      else if (!en && el.dataset.arText) { el.textContent = el.dataset.arText; }
+    }
+  });
+  try { localStorage.setItem("a-studio-lang", lang); } catch {}
+}
+langToggleBtn?.addEventListener("click", () => {
+  applyLanguage(document.documentElement.lang === "en" ? "ar" : "en");
+});
+try {
+  const savedLang = localStorage.getItem("a-studio-lang");
+  if (savedLang === "en" || (!savedLang && !navigator.language?.startsWith("ar"))) applyLanguage("en");
+} catch {}
+
 /* ============================================================
    A Studio — app.js النهائي الكامل (التسليم الأخير)
    يدمج: أزرار الجودة الشغالة + الشحذ الحقيقي + تسريع التصدير

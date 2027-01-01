@@ -17,7 +17,7 @@ const DEFAULT_API_HOST = "download-all-in-one-pro.p.rapidapi.com";
 const MAX_URL_LENGTH = 2048;
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const MAX_UPSTREAM_BYTES = 1024 * 1024; // رد JSON من المزوّد، لا ملف فيديو
-const RATE_LIMIT_MAX = 10; // طلبات لكل عنوان خلال النافذة
+const RATE_LIMIT_MAX = 5; // طلبات لكل عنوان خلال النافذة
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
 const PLATFORM_HOSTS = [

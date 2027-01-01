@@ -1073,7 +1073,7 @@ function ensureExtraControls() {
     cloudRenderBtn.type = "button";
     cloudRenderBtn.id = "cloud-render-btn";
     cloudRenderBtn.className = "btn-ghost";
-    cloudRenderBtn.textContent = "☁️ تصيير سحابي MP4 (للمسجلين)";
+    cloudRenderBtn.textContent = "☁️ تصيير سحابي بجودة المنصات (للمسجلين)";
     cloudRenderBtn.title = "يرسل المصدر وتعديلاتك الحالية إلى خادم FFmpeg ويحفظ الناتج في مقاطعك السحابية";
     exportBtn.insertAdjacentElement("afterend", cloudRenderBtn);
     cloudRenderBtn.addEventListener("click", cloudRender);
@@ -1451,6 +1451,7 @@ async function cloudRender() {
           rotation,
           ratio: activeRatio,
           filter: activeFilter,
+          quality: activeExportQuality,
           filename: "a-studio-cloud.mp4",
         }),
         signal: controller.signal,

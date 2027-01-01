@@ -1255,6 +1255,13 @@ function loadIntoStudio(src, isObjectUrl = false, fromExtractor = false, sourceF
 
 localPreview?.addEventListener("loadedmetadata", () => {
   const dur = Number(localPreview.duration || 0);
+  const info = document.getElementById("source-info");
+  if (info && localPreview.videoWidth) {
+    const w = localPreview.videoWidth, h = localPreview.videoHeight;
+    const low = Math.min(w, h) < 720;
+    info.textContent = `المصدر: ${w}×${h} • ${dur ? dur.toFixed(1) : "?"} ثانية` +
+      (low ? " — دقة المصدر منخفضة؛ التحسين سيرفع الحدة والمظهر لكنه لا يخلق تفاصيل غير موجودة. لأفضل نتيجة استخدم أصلًا 1080p أو أعلى." : " — دقة جيدة للتصيير بجودة المنصات.");
+  }
   if (trimStartInput) trimStartInput.value = "0";
   if (trimEndInput) {
     trimEndInput.value = dur ? dur.toFixed(1) : "0";
@@ -1355,6 +1362,23 @@ document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
     activeFilter = chip.dataset.filter || "none";
     savePrefs();
     applyVisuals();
+  });
+});
+
+document.querySelectorAll("#platform-chips .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    isComparing = false;
+    if (compareBtn) compareBtn.textContent = "مقارنة قبل التعديل";
+    activeRatio = "9/16";
+    activeFilter = "auto";
+    activeExportQuality = "1080-high";
+    syncQualityButtons();
+    savePrefs();
+    applyVisuals();
+    const names = { tiktok: "تيك توك", snapchat: "سناب شات", instagram: "إنستغرام ريلز" };
+    if (exportStatus) {
+      exportStatus.textContent = `إعداد ${names[chip.dataset.platform] || "المنصة"} جاهز: 9:16 • 1080p عالي • تحسين تلقائي. اضغط التصيير السحابي بجودة المنصات.`;
+    }
   });
 });
 

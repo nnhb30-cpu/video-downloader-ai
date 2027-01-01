@@ -32,6 +32,35 @@ const EN_TEXT = {
   "أبلغني عند إطلاق Pro":"Notify me when Pro launches",
   "وضع الضيف (محلي)":"Guest mode (local)"
 };
+
+Object.assign(EN_TEXT, {
+  "MP4 / MOV / WebM — المعالجة تتم محلياً في المتصفح":"MP4 / MOV / WebM — processed locally in your browser",
+  "~122 MB/دقيقة — أبطأ":"~122 MB/min — slowest",
+  "~20 MB/دقيقة — أسرع شيء":"~20 MB/min — fastest",
+  "~39 MB/دقيقة — سريع":"~39 MB/min — fast",
+  "~61 MB/دقيقة — موصى به":"~61 MB/min — recommended",
+  "أصلي":"Original","أو عبر البريد الإلكتروني":"Or with email",
+  "إرسال إلى الاستوديو":"Send to studio","إعادة ضبط":"Reset",
+  "إعداد منصة جاهز":"Platform preset","إنستغرام ريلز":"Instagram Reels",
+  "إنشاء حساب جديد":"Create account","اختر طريقة تسجيل الدخول للمتابعة":"Choose how to sign in",
+  "الأبعاد":"Dimensions","السرعة: 1x":"Speed: 1x","الفلاتر":"Filters","القص الزمني":"Trim",
+  "المجاني: تحرير وتصدير محلي بلا حدود وتصيير سحابي محدود حتى 720p. Pro: تصيير سحابي بجودة المنصات 1080 و4K وعدد أكبر وأولوية.":"Free: unlimited local editing and limited 720p cloud renders. Pro: 1080 and 4K platform-quality cloud rendering, more renders and priority.",
+  "المقاطع السحابية في حسابك الخاص ولا يصل إليها غيرك، ويمكنك حذفها متى شئت.":"Cloud clips stay private in your account and you can delete them anytime.",
+  "بارد":"Cool","بدون":"None","تدوير 90°":"Rotate 90°",
+  "تسجيل الدخول إلى A Studio":"Sign in to A Studio","تصدير المقطع":"Export clip",
+  "تلقائي":"Auto","تنزيل":"Download","تيك توك":"TikTok","جودة التصدير":"Export quality",
+  "حيوي":"Vivid","دافئ":"Warm","دخول":"Sign in","رابط الفيديو":"Video link",
+  "رابط خارجي":"External link","سريع":"Fast","سناب شات":"Snapchat","سينمائي":"Cinematic",
+  "قلب أفقي":"Flip horizontally","كتم الصوت":"Mute",
+  "ما الفرق بين المجاني وPro؟":"What's the difference between Free and Pro?",
+  "متابعة باستخدام Google":"Continue with Google","معاينة الفيديو":"Video preview",
+  "معاينة القص":"Trim preview","مقارنة قبل التعديل":"Compare before editing",
+  "مقاطعي المحفوظة":"My saved clips",
+  "هل مقاطعي خاصة؟":"Are my clips private?",
+  "هل يرفع A Studio جودة مقطع منخفض الدقة؟":"Can A Studio improve a low-resolution clip?",
+  "يحسّن الحدة والألوان ويصدّر بمواصفات المنصة المثالية حتى يصمد أمام ضغطها، لكنه لا يخلق تفاصيل غير موجودة في الأصل. لأفضل نتيجة استخدم أصلًا 1080p أو أعلى.":"It enhances sharpness and colors and exports with ideal platform specs to survive compression, but it cannot create details missing from the original. For best results, start with 1080p or higher.",
+  "☁️ تصيير سحابي بجودة المنصات (للمسجلين)":"☁️ Cloud render at platform quality (signed-in)"
+});
 const langToggleBtn = document.getElementById("lang-toggle-btn");
 function applyLanguage(lang) {
   const en = lang === "en";
@@ -45,6 +74,8 @@ function applyLanguage(lang) {
       else if (!en && el.dataset.arText) { el.textContent = el.dataset.arText; }
     }
   });
+  const urlInput = document.getElementById("video-url");
+  if (urlInput) urlInput.placeholder = en ? "Paste a video link (TikTok, Instagram, YouTube, or direct link)..." : "الصق رابط الفيديو هنا (تيك توك، إنستغرام، يوتيوب، أو رابط مباشر)...";
   try { localStorage.setItem("a-studio-lang", lang); } catch {}
 }
 langToggleBtn?.addEventListener("click", () => {

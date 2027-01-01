@@ -1473,6 +1473,7 @@ async function cloudRender() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Accept: "text/event-stream",
           Authorization: "Bearer " + token,
         },
         body: JSON.stringify({
@@ -1494,8 +1495,36 @@ async function cloudRender() {
     } finally {
       clearTimeout(timeout);
     }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.clip) {
+    let data = {};
+    const ctype = res.headers.get("content-type") || "";
+    if (ctype.includes("text/event-stream") && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          const chunk = buf.slice(0, idx); buf = buf.slice(idx + 2);
+          const line = chunk.split("\n").find((l) => l.startsWith("data:"));
+          if (!line) continue;
+          let ev; try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
+          if (ev.type === "progress") {
+            const stages = { downloading: "جارٍ جلب المصدر", rendering: "جارٍ التصيير على الخادم", saving: "جارٍ حفظ الناتج" };
+            setExportProgress(ev.percent, `${stages[ev.stage] || "جارٍ العمل"}... ${ev.percent}%`);
+          } else if (ev.type === "done") {
+            data = ev;
+          } else if (ev.type === "error") {
+            throw new Error(ev.error || "فشل التصيير السحابي.");
+          }
+        }
+      }
+    } else {
+      data = await res.json().catch(() => ({}));
+    }
+    if (!data.clip) {
       throw new Error(data.error || "فشل التصيير السحابي (" + res.status + ").");
     }
     setExportProgress(100, "تم التصيير السحابي وحُفظ الناتج في مقاطعك السحابية ✅");

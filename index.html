@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="A Studio — حمّل الفيديو من الرابط أو جهازك، عدّل الجودة والفلاتر، وصدّره بدقة تصل إلى 4K." />
   <meta name="theme-color" content="#0b0e14" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' blob: https: wss://*.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <title>A Studio — استوديو الفيديو</title>
   <!-- ✅ جديد: أيقونة الموقع + أيقونة شاشة الآيفون -->
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon-180.png" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0"></script>
 </head>
 <body>
   <main class="page">
@@ -39,17 +39,18 @@
       </div>
 
       <div class="tabs" role="tablist">
-        <button id="tab-downloader" class="tab active" type="button">جلب من رابط</button>
-        <button id="tab-studio" class="tab" type="button">الاستوديو المحلي</button>
+        <button id="tab-downloader" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-downloader">جلب من رابط</button>
+        <button id="tab-studio" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-studio">الاستوديو المحلي</button>
       </div>
     </header>
 
-    <section id="panel-downloader" class="panel">
+    <section id="panel-downloader" class="panel" role="tabpanel" aria-labelledby="tab-downloader">
       <div class="panel-head">
         <h2>جلب الفيديو من رابط</h2>
         <span class="source-badge">سريع</span>
       </div>
       <form id="download-form" class="download-form">
+        <label class="sr-only" for="video-url">رابط الفيديو</label>
         <input
           id="video-url"
           type="url"
@@ -58,7 +59,8 @@
         />
         <button class="btn-primary" type="submit">جلب</button>
       </form>
-      <p id="status" class="status"></p>
+      <p class="legal-note">استخدم الأداة للمحتوى الذي تملكه أو لديك حق تنزيله، والتزم بشروط المنصة المصدر.</p>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
       <div id="result" class="result hidden">
         <h3 id="video-title">معاينة الفيديو</h3>
         <!-- ✅ شارة تعرض الدقة الحقيقية المسحوبة من الرابط (تعبّأ من extract.js المعدل) -->
@@ -71,7 +73,7 @@
       </div>
     </section>
 
-    <section id="panel-studio" class="panel hidden">
+    <section id="panel-studio" class="panel hidden" role="tabpanel" aria-labelledby="tab-studio">
       <div class="panel-head">
         <h2>الاستوديو المحلي</h2>
         <span id="source-badge" class="source-badge hidden">رابط خارجي</span>
@@ -80,7 +82,7 @@
       <label class="file-drop" for="local-file">
         <strong>اختيار ملف فيديو من جهازك</strong>
         <span class="legal-note">MP4 / MOV / WebM — المعالجة تتم محلياً في المتصفح</span>
-        <input id="local-file" type="file" accept="video/*" />
+        <input id="local-file" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v" />
       </label>
 
       <div id="studio-workspace" class="workspace hidden">
@@ -103,22 +105,22 @@
         <div class="group">
           <span class="group-label">الأبعاد</span>
           <div id="ratio-chips" class="chips">
-            <button class="chip active" type="button" data-ratio="original">أصلي</button>
-            <button class="chip" type="button" data-ratio="9/16">9:16</button>
-            <button class="chip" type="button" data-ratio="1/1">1:1</button>
-            <button class="chip" type="button" data-ratio="16/9">16:9</button>
+            <button class="chip active" type="button" aria-pressed="true" data-ratio="original">أصلي</button>
+            <button class="chip" type="button" aria-pressed="false" data-ratio="9/16">9:16</button>
+            <button class="chip" type="button" aria-pressed="false" data-ratio="1/1">1:1</button>
+            <button class="chip" type="button" aria-pressed="false" data-ratio="16/9">16:9</button>
           </div>
         </div>
 
         <div class="group">
           <span class="group-label">الفلاتر</span>
           <div id="filter-chips" class="chips">
-            <button class="chip active" type="button" data-filter="none">بدون</button>
-            <button class="chip" type="button" data-filter="auto">تلقائي</button>
-            <button class="chip" type="button" data-filter="warm">دافئ</button>
-            <button class="chip" type="button" data-filter="cool">بارد</button>
-            <button class="chip" type="button" data-filter="cinema">سينمائي</button>
-            <button class="chip" type="button" data-filter="vivid">حيوي</button>
+            <button class="chip active" type="button" aria-pressed="true" data-filter="none">بدون</button>
+            <button class="chip" type="button" aria-pressed="false" data-filter="auto">تلقائي</button>
+            <button class="chip" type="button" aria-pressed="false" data-filter="warm">دافئ</button>
+            <button class="chip" type="button" aria-pressed="false" data-filter="cool">بارد</button>
+            <button class="chip" type="button" aria-pressed="false" data-filter="cinema">سينمائي</button>
+            <button class="chip" type="button" aria-pressed="false" data-filter="vivid">حيوي</button>
           </div>
         </div>
 
@@ -126,21 +128,21 @@
         <div class="group">
           <span class="group-label">جودة التصدير</span>
           <div id="quality-chips-row" class="chips">
-            <button class="chip chip-quality" type="button" data-quality="4k-ultra">
+            <button class="chip chip-quality" type="button" aria-pressed="false" data-quality="4k-ultra">
               4K ألترا 💎
-              <small style="display:block;font-size:.68rem;opacity:.75;">263 MB/دقيقة — أبطأ</small>
+              <small style="display:block;font-size:.68rem;opacity:.75;">~122 MB/دقيقة — أبطأ</small>
             </button>
-            <button class="chip chip-quality active" type="button" data-quality="1080-high">
+            <button class="chip chip-quality active" type="button" aria-pressed="true" data-quality="1080-high">
               1080p عالي ✨
-              <small style="display:block;font-size:.68rem;opacity:.75;">150 MB/دقيقة — موصى به</small>
+              <small style="display:block;font-size:.68rem;opacity:.75;">~61 MB/دقيقة — موصى به</small>
             </button>
-            <button class="chip chip-quality" type="button" data-quality="720-med">
+            <button class="chip chip-quality" type="button" aria-pressed="false" data-quality="720-med">
               720p متوسط ⚡
-              <small style="display:block;font-size:.68rem;opacity:.75;">60 MB/دقيقة — سريع</small>
+              <small style="display:block;font-size:.68rem;opacity:.75;">~39 MB/دقيقة — سريع</small>
             </button>
-            <button class="chip chip-quality" type="button" data-quality="480-light">
+            <button class="chip chip-quality" type="button" aria-pressed="false" data-quality="480-light">
               480p خفيف 🪶
-              <small style="display:block;font-size:.68rem;opacity:.75;">26 MB/دقيقة — أسرع شيء</small>
+              <small style="display:block;font-size:.68rem;opacity:.75;">~20 MB/دقيقة — أسرع شيء</small>
             </button>
           </div>
         </div>
@@ -164,7 +166,7 @@
           <button id="export-btn" class="btn-primary" type="button">تصدير المقطع</button>
           <button id="reset-btn" class="btn-ghost" type="button">إعادة ضبط</button>
         </div>
-        <p id="export-status" class="status"></p>
+        <p id="export-status" class="status" role="status" aria-live="polite"></p>
       </div>
     </section>
 

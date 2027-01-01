@@ -93,10 +93,21 @@ const authToggleModeBtn = document.getElementById("auth-toggle-mode-btn");
 const authCloseBtn = document.getElementById("auth-close-btn");
 const authErrorEl = document.getElementById("auth-error");
 
+async function refreshPlanBadge() {
+  if (!currentUser || !supabaseClient || !authStatusEl) return;
+  try {
+    const { data } = await supabaseClient
+      .from("profiles").select("plan").eq("user_id", currentUser.id).maybeSingle();
+    const plan = data?.plan === "pro" ? "Pro ⭐" : "مجاني";
+    authStatusEl.textContent = `سحابي: ${currentUser.email} • الخطة: ${plan}`;
+  } catch { /* الخطة اختيارية في العرض */ }
+}
+
 function updateAuthUI() {
   if (!authStatusEl) return;
   if (currentUser) {
     authStatusEl.textContent = `سحابي: ${currentUser.email}`;
+    refreshPlanBadge();
     openAuthBtn?.classList.add("hidden");
     logoutBtn?.classList.remove("hidden");
   } else {

@@ -13,6 +13,65 @@ const STORAGE_KEY = "a_studio_prefs_v1";
 const DB_NAME = "a_studio_vault_db_v1";
 const DB_STORE = "clips";
 const MAX_SAVED_CLIPS = 30;
+// حدود محافظة حتى لا يستهلك رابط خبيث أو ضخم ذاكرة المتصفح/حصة السحابة.
+const MAX_FETCHED_VIDEO_BYTES = 100 * 1024 * 1024;
+const MAX_LOCAL_FILE_BYTES = 500 * 1024 * 1024;
+
+function isSafeMediaUrl(value) {
+  if (typeof value !== "string" || !value) return false;
+  if (value.startsWith("blob:")) return true;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function safeFilename(name, fallback = "a-studio-video.mp4") {
+  const base = String(name || "")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/[\u0000-\u001f<>:"|?*]/g, "_")
+    .trim()
+    .slice(0, 120);
+  return base || fallback;
+}
+
+// يجلب فيديو بحد حجم ونوع محتوى، بدل fetch().blob() بلا حدود.
+async function fetchVideoBlob(url, { signal } = {}) {
+  if (!isSafeMediaUrl(url) || url.startsWith("blob:")) {
+    throw new Error("رابط الفيديو غير آمن");
+  }
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error("تعذر جلب ملف الفيديو");
+  const type = (res.headers.get("content-type") || "").toLowerCase();
+  if (type && !type.startsWith("video/") && !type.includes("octet-stream")) {
+    throw new Error("الرابط لا يشير إلى ملف فيديو");
+  }
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (declared > MAX_FETCHED_VIDEO_BYTES) {
+    throw new Error("حجم الفيديو أكبر من الحد المسموح للحفظ التلقائي");
+  }
+  if (!res.body?.getReader) {
+    const blob = await res.blob();
+    if (blob.size > MAX_FETCHED_VIDEO_BYTES) throw new Error("حجم الفيديو كبير");
+    return blob;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_FETCHED_VIDEO_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error("حجم الفيديو أكبر من الحد المسموح للحفظ التلقائي");
+    }
+    chunks.push(value);
+  }
+  return new Blob(chunks, { type: type || "video/mp4" });
+}
 
 // ---------- إعداد Supabase (الوضع الهجين) ----------
 const SUPABASE_URL = "https://tzitmvtlldyouhpaeqtp.supabase.co";
@@ -165,6 +224,7 @@ function openClipsDB() {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("قاعدة المتصفح مشغولة في تبويب آخر"));
   });
 }
 
@@ -173,8 +233,9 @@ async function dbPutClip(record) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, "readwrite");
     tx.objectStore(DB_STORE).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error); };
   });
 }
 
@@ -186,9 +247,10 @@ async function dbGetAllClips() {
     req.onsuccess = () => {
       const list = Array.isArray(req.result) ? req.result : [];
       list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      db.close();
       resolve(list);
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => { db.close(); reject(req.error); };
   });
 }
 
@@ -197,8 +259,9 @@ async function dbDeleteClip(id) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, "readwrite");
     tx.objectStore(DB_STORE).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error); };
   });
 }
 
@@ -242,6 +305,11 @@ async function uploadClipToCloud(blob, filename, sourceLabel) {
     .select()
     .single();
   if (insertError) {
+    // لا نترك ملفًا يتيمًا في التخزين إذا فشل تسجيله في الجدول.
+    await supabaseClient.storage
+      .from(CLIPS_BUCKET)
+      .remove([storagePath])
+      .catch(() => {});
     throw new Error("فشل تسجيل المقطع في الجدول: " + insertError.message);
   }
   const { data: signed } = await supabaseClient.storage
@@ -264,6 +332,7 @@ async function fetchCloudClips() {
   const { data, error } = await supabaseClient
     .from("clips")
     .select("*")
+    .eq("user_id", currentUser.id)
     .order("created_at", { ascending: false })
     .limit(MAX_SAVED_CLIPS);
   if (error) throw error;
@@ -288,17 +357,40 @@ async function fetchCloudClips() {
 
 async function deleteCloudClip(item) {
   if (!currentUser || !supabaseClient) return;
-  if (item.storagePath) {
-    await supabaseClient.storage.from(CLIPS_BUCKET).remove([item.storagePath]);
-  }
-  const { error } = await supabaseClient.from("clips").delete().eq("id", item.id);
+  // نحذف سجل الجدول أولًا (مقيدًا بالمستخدم) حتى لا تبقى بطاقة تشير
+  // إلى ملف محذوف، ثم نحذف الملف من التخزين.
+  const { error } = await supabaseClient
+    .from("clips")
+    .delete()
+    .eq("id", item.id)
+    .eq("user_id", currentUser.id);
   if (error) throw error;
+  if (item.storagePath) {
+    const { error: removeError } = await supabaseClient.storage
+      .from(CLIPS_BUCKET)
+      .remove([item.storagePath]);
+    if (removeError) {
+      throw new Error("حُذف السجل لكن تعذر حذف الملف من التخزين: " + removeError.message);
+    }
+  }
+}
+
+async function refreshCloudClipUrl(item) {
+  if (!currentUser || !supabaseClient || !item.storagePath) return "";
+  const { data, error } = await supabaseClient.storage
+    .from(CLIPS_BUCKET)
+    .createSignedUrl(item.storagePath, 3600);
+  if (error) throw error;
+  item.url = data?.signedUrl || "";
+  return item.url;
 }
 
 function switchTab(target) {
   const isDownloader = target === "downloader";
   tabDownloader?.classList.toggle("active", isDownloader);
   tabStudio?.classList.toggle("active", !isDownloader);
+  tabDownloader?.setAttribute("aria-selected", String(isDownloader));
+  tabStudio?.setAttribute("aria-selected", String(!isDownloader));
   panelDownloader?.classList.toggle("hidden", !isDownloader);
   panelStudio?.classList.toggle("hidden", isDownloader);
 }
@@ -330,6 +422,8 @@ const previewEl = document.getElementById("video-preview");
 const downloadLink = document.getElementById("download-link");
 const sendToStudioBtn = document.getElementById("send-to-studio-btn");
 let currentExtractedUrl = "";
+let extractRequestSeq = 0;
+let extractAbortController = null;
 
 // ✅ تعرض الدقة الحقيقية للفيديو المسحوب (تعرف فوراً إذا المنصة ضغطته)
 function updateQualityBadge(text) {
@@ -343,44 +437,61 @@ function updateQualityBadge(text) {
   }
 }
 
+// مستمع واحد لمعاينة الرابط بدل إضافته عند كل إرسال.
+previewEl?.addEventListener("loadedmetadata", () => {
+  if (previewEl.videoWidth) {
+    updateQualityBadge(
+      "🎞️ الدقة الفعلية المسحوبة: " + previewEl.videoWidth + "×" + previewEl.videoHeight
+    );
+  }
+});
+previewEl?.addEventListener("error", () => {
+  if (currentExtractedUrl && statusEl) {
+    statusEl.textContent = "تعذر تشغيل المعاينة؛ جرّب زر التنزيل أو رابطًا آخر.";
+  }
+});
+
 form?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const url = readLink(urlInput.value);
   if (!url) return;
+  // تحقق مبكر يطابق تحقق الخادم: HTTPS فقط.
+  try {
+    if (new URL(url).protocol !== "https:") throw new Error("https only");
+  } catch {
+    statusEl.textContent = "أدخل رابط HTTPS صالحاً من تيك توك أو إنستغرام أو يوتيوب.";
+    return;
+  }
   urlInput.value = url;
+  const seq = ++extractRequestSeq;
+  extractAbortController?.abort();
+  extractAbortController = new AbortController();
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   statusEl.textContent = "جارٍ جلب الفيديو بأعلى دقة متوفرة...";
   resultEl.classList.add("hidden");
   updateQualityBadge("");
+  currentExtractedUrl = "";
   previewEl.removeAttribute("src");
   previewEl.load();
 
-  // عند اكتمال تحميل المعاينة: اقرأ الدقة الفعلية من الفيديو نفسه
-  previewEl.addEventListener(
-    "loadedmetadata",
-    () => {
-      if (previewEl.videoWidth) {
-        updateQualityBadge(
-          "🎞️ الدقة الفعلية المسحوبة: " + previewEl.videoWidth + "×" + previewEl.videoHeight
-        );
-      }
-    },
-    { once: true }
-  );
-
   try {
-    const res = await fetch("/api/extract", {
+    // مسار نسبي حتى يعمل النشر في مسار فرعي إذا كانت api بجانب الصفحة.
+    const res = await fetch("./api/extract", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
+      signal: extractAbortController.signal,
     });
     const data = await res.json().catch(() => ({}));
+    if (seq !== extractRequestSeq) return; // رد قديم بعد طلب أحدث
     if (!res.ok) {
       statusEl.textContent = data.error || "تعذر جلب الفيديو من الخادم.";
       return;
     }
     const videoUrl = data.url || data.previewUrl || data.downloadUrl || "";
-    if (!videoUrl) {
-      statusEl.textContent = "لم يتم العثور على رابط تشغيل صالح.";
+    if (!isSafeMediaUrl(videoUrl) || videoUrl.startsWith("blob:")) {
+      statusEl.textContent = "لم يتم العثور على رابط تشغيل آمن (HTTPS).";
       return;
     }
     currentExtractedUrl = videoUrl;
@@ -389,27 +500,45 @@ form?.addEventListener("submit", async (e) => {
     previewEl.src = videoUrl;
     previewEl.load();
     downloadLink.href = videoUrl;
-    const filename = data.filename || "a-studio-video.mp4";
+    downloadLink.rel = "noopener noreferrer";
+    const filename = safeFilename(data.filename);
     downloadLink.setAttribute("download", filename);
     resultEl.classList.remove("hidden");
-    // إذا الخادم أرسل معلومات الدقة، اعرضها فوراً
     if (data.quality || data.resolution) {
       updateQualityBadge("🎞️ الدقة من الخادم: " + (data.quality || data.resolution));
     }
+    // الحفظ التلقائي محدود الحجم/النوع، والرفع السحابي بتأكيد صريح.
     try {
-      const blobRes = await fetch(videoUrl);
-      if (blobRes.ok) {
-        const blob = await blobRes.blob();
-        if (blob.size > 0) await addToExportsVault(blob, filename, "جلب من رابط");
+      const blob = await fetchVideoBlob(videoUrl);
+      if (seq !== extractRequestSeq || blob.size === 0) return;
+      if (currentUser && supabaseClient) {
+        const ok = window.confirm(
+          "حفظ هذا المقطع في حسابك السحابي؟ سيُرفع إلى Supabase ويستهلك من حصتك."
+        );
+        if (!ok) {
+          statusEl.textContent = "تم جلب الفيديو دون حفظه سحابياً.";
+          return;
+        }
       }
-    } catch {}
-  } catch {
-    statusEl.textContent = "حدث خطأ في الاتصال بالخادم.";
+      await addToExportsVault(blob, filename, "جلب من رابط");
+    } catch (err) {
+      if (seq === extractRequestSeq) {
+        statusEl.textContent =
+          "تم جلب الفيديو للمعاينة والتنزيل، لكن تعذر حفظه تلقائياً: " +
+          (err?.message || "خطأ غير متوقع");
+      }
+    }
+  } catch (err) {
+    if (err?.name !== "AbortError" && seq === extractRequestSeq) {
+      statusEl.textContent = "حدث خطأ في الاتصال بالخادم.";
+    }
+  } finally {
+    if (seq === extractRequestSeq && submitBtn) submitBtn.disabled = false;
   }
 });
 
 sendToStudioBtn?.addEventListener("click", () => {
-  if (!currentExtractedUrl) return;
+  if (!isSafeMediaUrl(currentExtractedUrl)) return;
   loadIntoStudio(currentExtractedUrl, false, true);
   switchTab("studio");
 });
@@ -489,8 +618,7 @@ async function saveBlobToIosGallery(blobOrUrl, filename) {
   try {
     let blob = blobOrUrl;
     if (typeof blobOrUrl === "string") {
-      const res = await fetch(blobOrUrl);
-      blob = await res.blob();
+      blob = await fetchVideoBlob(blobOrUrl);
     }
     const isWebm = (blob.type || filename).toLowerCase().includes("webm");
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -531,7 +659,13 @@ async function saveBlobToIosGallery(blobOrUrl, filename) {
 async function addToExportsVault(blob, filename, sourceLabel = "تصدير محلي") {
   ensureExportsPanel();
   if (!exportsList) return;
-  if (currentUser && supabaseClient) {
+  const cloudCount = sessionExports.filter((x) => x.isCloud).length;
+  if (currentUser && supabaseClient && cloudCount >= MAX_SAVED_CLIPS) {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "وصلت مقاطعك السحابية إلى الحد (" + MAX_SAVED_CLIPS + ")؛ حُفظ هذا المقطع محلياً.";
+    }
+  } else if (currentUser && supabaseClient) {
     try {
       const cloudItem = await uploadClipToCloud(blob, filename, sourceLabel);
       sessionExports.unshift(cloudItem);
@@ -607,16 +741,22 @@ function renderExportsVault() {
     const info = document.createElement("div");
     info.style.cssText = "display:flex;gap:12px;align-items:center;min-width:200px;flex:1;";
     const vid = document.createElement("video");
-    vid.src = item.url;
+    if (isSafeMediaUrl(item.url)) vid.src = item.url;
     vid.controls = true;
     vid.playsInline = true;
     vid.style.cssText = "width:92px;height:140px;object-fit:cover;border-radius:10px;background:#000;";
     const badgeText = item.isCloud ? "سحابي (معزول)" : "محلي";
     const meta = document.createElement("div");
-    meta.innerHTML = `
-      <div style="font-weight:700;">${item.filename}</div>
-      <div style="font-size:0.82rem;color:#a6b0bf;margin-top:4px;">${item.sourceLabel} • ${badgeText}</div>
-    `;
+    // textContent فقط: اسم الملف ووصف المصدر قد يأتيان من قاعدة البيانات.
+    const nameEl = document.createElement("div");
+    nameEl.style.fontWeight = "700";
+    nameEl.textContent = item.filename || "a-studio-video.mp4";
+    const subEl = document.createElement("div");
+    subEl.style.cssText = "font-size:0.82rem;color:#a6b0bf;margin-top:4px;";
+    subEl.textContent =
+      (item.sourceLabel || "") + " • " + badgeText +
+      (item.isCloud && !item.url ? " • رابط التشغيل غير متاح، حدّثه" : "");
+    meta.append(nameEl, subEl);
     info.append(vid, meta);
     const actions = document.createElement("div");
     actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
@@ -626,6 +766,10 @@ function renderExportsVault() {
     saveBtn.textContent = "حفظ في الاستوديو";
     saveBtn.addEventListener("click", async () => {
       const target = item.blob || item.url;
+      if (!item.blob && !isSafeMediaUrl(item.url)) {
+        if (exportStatus) exportStatus.textContent = "رابط التشغيل غير متاح؛ حدّثه أولاً.";
+        return;
+      }
       const res = await saveBlobToIosGallery(target, item.filename);
       if (exportStatus) {
         if (res === "busy") return;
@@ -660,9 +804,33 @@ function renderExportsVault() {
       });
       actions.append(syncBtn);
     }
+    if (item.isCloud && item.storagePath) {
+      const refreshBtn = document.createElement("button");
+      refreshBtn.type = "button";
+      refreshBtn.className = "btn-ghost";
+      refreshBtn.textContent = "تحديث رابط التشغيل";
+      refreshBtn.addEventListener("click", async () => {
+        refreshBtn.disabled = true;
+        try {
+          await refreshCloudClipUrl(item);
+          renderExportsVault();
+        } catch (err) {
+          refreshBtn.disabled = false;
+          if (exportStatus) {
+            exportStatus.textContent = "تعذر تحديث رابط التشغيل: " + (err?.message || "خطأ");
+          }
+        }
+      });
+      actions.append(refreshBtn);
+    }
     const dlLink = document.createElement("a");
-    dlLink.href = item.url;
-    dlLink.download = item.filename;
+    if (isSafeMediaUrl(item.url)) {
+      dlLink.href = item.url;
+      dlLink.rel = "noopener noreferrer";
+    } else {
+      dlLink.setAttribute("aria-disabled", "true");
+    }
+    dlLink.download = safeFilename(item.filename);
     dlLink.className = "btn-ghost";
     dlLink.textContent = "تنزيل";
     const delBtn = document.createElement("button");
@@ -705,7 +873,7 @@ const FILTERS = {
   cinema: "contrast(1.25) saturate(1.15) brightness(1.02) sepia(0.06)",
   vivid: "contrast(1.20) saturate(1.45) brightness(1.06)",
   warm: "contrast(1.14) saturate(1.18) brightness(1.15) sepia(0.12)",
-  cool: "contrast(1.16) saturate(1.10) brightness(1.02) hue-rotate(190deg)",
+  cool: "contrast(1.12) saturate(1.05) brightness(1.02) hue-rotate(-12deg)",
 };
 
 // ---------- ✅ الشحذ الحقيقي (Unsharp Mask) — يغيّر الجودة فعلياً ----------
@@ -771,23 +939,23 @@ let cancelCurrentExport = null;
 // ---------- ✅ درجات الجودة — مفاتيحها مطابقة لأزرار index.html ----------
 const EXPORT_QUALITY_PRESETS = {
   "4k-ultra": {
-    label: "4K ألترا 💎", maxSide: 3840, fps: 60,
-    videoBitsPerSecond: 35_000_000, audioBitsPerSecond: 320_000,
+    label: "4K ألترا 💎", maxSide: 3840, targetW: 3840, targetH: 2160, fps: 60,
+    videoBitsPerSecond: 16_000_000, audioBitsPerSecond: 192_000,
     speedNote: "أبطأ — أقصى نقاء سينمائي",
   },
   "1080-high": {
-    label: "1080p عالي ✨", maxSide: 1920, fps: 60,
-    videoBitsPerSecond: 20_000_000, audioBitsPerSecond: 256_000,
+    label: "1080p عالي ✨", maxSide: 1920, targetW: 1920, targetH: 1080, fps: 60,
+    videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 160_000,
     speedNote: "موصى به — توازن مثالي",
   },
   "720-med": {
-    label: "720p متوسط ⚡", maxSide: 1280, fps: 30,
-    videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 192_000,
+    label: "720p متوسط ⚡", maxSide: 1280, targetW: 1280, targetH: 720, fps: 30,
+    videoBitsPerSecond: 5_000_000, audioBitsPerSecond: 128_000,
     speedNote: "سريع — حجم معقول",
   },
   "480-light": {
-    label: "480p خفيف 🪶", maxSide: 854, fps: 30,
-    videoBitsPerSecond: 3_500_000, audioBitsPerSecond: 128_000,
+    label: "480p خفيف 🪶", maxSide: 854, targetW: 854, targetH: 480, fps: 30,
+    videoBitsPerSecond: 2_500_000, audioBitsPerSecond: 96_000,
     speedNote: "أسرع شيء — حجم صغير",
   },
 };
@@ -796,7 +964,9 @@ let activeExportQuality = "1080-high";
 // ✅ ربط أزرار الجودة الموجودة في index.html
 function syncQualityButtons() {
   document.querySelectorAll("#quality-chips-row .chip[data-quality]").forEach((c) => {
-    c.classList.toggle("active", c.dataset.quality === activeExportQuality);
+    const on = c.dataset.quality === activeExportQuality;
+    c.classList.toggle("active", on);
+    c.setAttribute("aria-pressed", String(on));
   });
 }
 
@@ -871,12 +1041,15 @@ function ensureExtraControls() {
     const anchor = exportBtn?.parentElement || studioWorkspace;
     anchor.insertBefore(row, exportBtn || null);
   }
-  panSlider?.addEventListener("input", () => {
-    panX = Math.max(-100, Math.min(100, Number(panSlider.value) || 0));
-    updatePanLabel();
-    applyVisuals();
-    savePrefs();
-  });
+  if (panSlider && panSlider.dataset.bound !== "1") {
+    panSlider.dataset.bound = "1";
+    panSlider.addEventListener("input", () => {
+      panX = Math.max(-100, Math.min(100, Number(panSlider.value) || 0));
+      updatePanLabel();
+      applyVisuals();
+      savePrefs();
+    });
+  }
   if (!cancelExportBtn && exportBtn?.parentElement) {
     cancelExportBtn = document.createElement("button");
     cancelExportBtn.type = "button";
@@ -961,10 +1134,14 @@ function syncChipStates() {
   const showRatio = isComparing ? "original" : activeRatio;
   const showFilter = isComparing ? "none" : activeFilter;
   document.querySelectorAll("#ratio-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.ratio === showRatio);
+    const on = c.dataset.ratio === showRatio;
+    c.classList.toggle("active", on);
+    c.setAttribute("aria-pressed", String(on));
   });
   document.querySelectorAll("#filter-chips .chip").forEach((c) => {
-    c.classList.toggle("active", c.dataset.filter === showFilter);
+    const on = c.dataset.filter === showFilter;
+    c.classList.toggle("active", on);
+    c.setAttribute("aria-pressed", String(on));
   });
   if (autoEnhanceBtn) {
     const autoOn = !isComparing && activeFilter === "auto" && activeRatio === "9/16";
@@ -1001,7 +1178,18 @@ function applyVisuals() {
   localPreview.style.objectFit = activeRatio === "original" ? "contain" : "cover";
   localPreview.style.objectPosition = `${posX}% 50%`;
   if (previewShell) {
-    previewShell.style.aspectRatio = activeRatio === "original" ? "auto" : activeRatio;
+    const rot90 = rotation % 180 !== 0;
+    if (activeRatio === "original") {
+      const vw = localPreview.videoWidth;
+      const vh = localPreview.videoHeight;
+      previewShell.style.aspectRatio =
+        rot90 && vw && vh ? `${vh} / ${vw}` : "auto";
+    } else if (rot90) {
+      const [a, b] = activeRatio.split("/");
+      previewShell.style.aspectRatio = `${b} / ${a}`;
+    } else {
+      previewShell.style.aspectRatio = activeRatio;
+    }
   }
   syncChipStates();
 }
@@ -1069,11 +1257,34 @@ localPreview?.addEventListener("timeupdate", () => {
   }
 });
 
+localPreview?.addEventListener("error", () => {
+  if (localPreview.getAttribute("src") && exportStatus) {
+    exportStatus.textContent = "تعذر تشغيل هذا الفيديو في المتصفح؛ جرّب MP4 أو WebM.";
+  }
+});
+
 localFileInput?.addEventListener("change", (e) => {
   const file = e.target.files?.[0];
-  if (!file) return;
-  loadIntoStudio(URL.createObjectURL(file), true, false);
   e.target.value = "";
+  if (!file) return;
+  const looksVideo =
+    (file.type && file.type.startsWith("video/")) ||
+    /\.(mp4|mov|webm|m4v)$/i.test(file.name || "");
+  if (!looksVideo) {
+    if (exportStatus) exportStatus.textContent = "اختر ملف فيديو (MP4 / MOV / WebM).";
+    studioWorkspace?.classList.remove("hidden");
+    return;
+  }
+  if (file.size > MAX_LOCAL_FILE_BYTES) {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "الملف أكبر من " + Math.round(MAX_LOCAL_FILE_BYTES / 1024 / 1024) +
+        "MB؛ قصّه أو خفّض جودته أولاً حتى لا ينهار المتصفح.";
+    }
+    studioWorkspace?.classList.remove("hidden");
+    return;
+  }
+  loadIntoStudio(URL.createObjectURL(file), true, false);
 });
 
 autoEnhanceBtn?.addEventListener("click", () => {
@@ -1133,7 +1344,16 @@ document.querySelectorAll("#filter-chips .chip").forEach((chip) => {
 
 previewTrimBtn?.addEventListener("click", () => {
   if (!localPreview) return;
+  const duration = Number(localPreview.duration || 0);
   const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
+  const rawEnd = parseFloat(trimEndInput?.value || "0") || 0;
+  const end = rawEnd > 0 ? rawEnd : duration;
+  if ((duration && start >= duration) || end <= start) {
+    if (exportStatus) {
+      exportStatus.textContent = "تحقق من القص: البداية قبل النهاية وداخل مدة الفيديو.";
+    }
+    return;
+  }
   trimActive = true;
   localPreview.currentTime = start;
   localPreview.play().catch(() => {});
@@ -1152,23 +1372,37 @@ function getCanvasSize(vw, vh, ratio, quality = activeExportQuality) {
   const preset = EXPORT_QUALITY_PRESETS[quality] || EXPORT_QUALITY_PRESETS["1080-high"];
   const srcW = vw || 1920;
   const srcH = vh || 1080;
-  let w = srcW;
-  let h = srcH;
+  // الجودة تعني أبعاد إطار 16:9 الهدف (مثلًا 720p = 1280×720)،
+  // وتُقلب للأبعاد العمودية. لا نكبّر فوق دقة المصدر.
+  let targetW = preset.targetW;
+  let targetH = preset.targetH;
   if (ratio === "9/16") {
-    h = Math.min(preset.maxSide, quality === "4k-ultra" ? 3840 : 1920);
-    w = Math.round((h * 9) / 16);
+    targetW = preset.targetH;
+    targetH = preset.targetW;
   } else if (ratio === "1/1") {
-    w = h = Math.min(preset.maxSide, quality === "4k-ultra" ? 2160 : 1440);
-  } else if (ratio === "16/9") {
-    w = Math.min(preset.maxSide, quality === "4k-ultra" ? 3840 : 1920);
-    h = Math.round((w * 9) / 16);
+    targetW = targetH = preset.targetH;
+  }
+  let w;
+  let h;
+  if (ratio === "original") {
+    const scale = Math.min(1, targetW / srcW, targetH / srcH);
+    // للمصدر العمودي نسمح بقلب صندوق الهدف حتى لا يُصغّر بلا داعٍ.
+    const swappedScale = Math.min(1, targetH / srcW, targetW / srcH);
+    const use = srcH > srcW ? Math.max(scale, swappedScale) : scale;
+    w = Math.round(srcW * use);
+    h = Math.round(srcH * use);
   } else {
-    const maxDim = Math.max(srcW, srcH);
-    if (maxDim > preset.maxSide) {
-      const scale = preset.maxSide / maxDim;
-      w = Math.round(srcW * scale);
-      h = Math.round(srcH * scale);
+    const ratioValue = targetW / targetH;
+    // أكبر إطار بالنسبة المطلوبة داخل المصدر، ثم حد الجودة.
+    let cropW = srcW;
+    let cropH = Math.round(srcW / ratioValue);
+    if (cropH > srcH) {
+      cropH = srcH;
+      cropW = Math.round(srcH * ratioValue);
     }
+    const scale = Math.min(1, targetW / cropW, targetH / cropH);
+    w = Math.round(cropW * scale);
+    h = Math.round(cropH * scale);
   }
   w = Math.max(2, w % 2 === 0 ? w : w - 1);
   h = Math.max(2, h % 2 === 0 ? h : h - 1);
@@ -1236,12 +1470,26 @@ exportBtn?.addEventListener("click", async () => {
 
   const duration = Number(localPreview.duration || 0);
   const start = Math.max(0, parseFloat(trimStartInput?.value || "0") || 0);
-  const rawEnd = parseFloat(trimEndInput?.value || "0") || duration;
-  const end = duration ? Math.min(duration, Math.max(start + 0.2, rawEnd)) : Math.max(start + 0.2, rawEnd);
-  const span = Math.max(0.2, end - start);
+  const rawEnd = parseFloat(trimEndInput?.value || "0") || 0;
+  const end = rawEnd > 0 ? rawEnd : duration;
+  if (!duration || start >= duration || end <= start || end > duration + 0.05) {
+    if (exportStatus) {
+      exportStatus.textContent =
+        "تحقق من القص الزمني: البداية قبل النهاية، وكلاهما داخل مدة الفيديو (" +
+        duration.toFixed(1) + " ث).";
+    }
+    return;
+  }
+  const span = end - start;
 
   const preset = EXPORT_QUALITY_PRESETS[activeExportQuality] || EXPORT_QUALITY_PRESETS["1080-high"];
-  const { w, h } = getCanvasSize(vw, vh, activeRatio, activeExportQuality);
+  const rot90Export = rotation % 180 !== 0;
+  const { w, h } = getCanvasSize(
+    rot90Export ? vh : vw,
+    rot90Export ? vw : vh,
+    activeRatio,
+    activeExportQuality
+  );
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -1382,7 +1630,7 @@ exportBtn?.addEventListener("click", async () => {
   const longNote = span > 60 ? " (مقطع طويل — يمكنك الإلغاء بأي وقت)" : "";
   setExportProgress(
     0,
-    `جارٍ التصدير بجودة ${preset.label} (0%) — متبقي ~${span.toFixed(1)} ث${longNote}`
+    `جارٍ التصدير بجودة ${preset.label} (0%) — متبقي ~${(span / (speeds[speedIndex] || 1)).toFixed(1)} ث${longNote}`
   );
 
   function drawFrame() {
@@ -1428,7 +1676,7 @@ exportBtn?.addEventListener("click", async () => {
 
     const elapsed = Math.max(0, Math.min(span, localPreview.currentTime - start));
     const pct = (elapsed / span) * 100;
-    const rem = Math.max(0, end - localPreview.currentTime);
+    const rem = Math.max(0, (end - localPreview.currentTime) / (speeds[speedIndex] || 1));
     setExportProgress(
       pct,
       `جارٍ الرندر بجودة ${preset.label} (${pct.toFixed(0)}%) — متبقي ~${rem.toFixed(1)} ث`
@@ -1480,11 +1728,12 @@ window.addEventListener("DOMContentLoaded", async () => {
 
 // ---------- Service Worker + إشعار التحديث التلقائي ----------
 if ("serviceWorker" in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 
   // ✅ تنبيه ذهبي يظهر عند كل نسخة جديدة تنشرها
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data && event.data.type === "SW_UPDATED") {
+    if (hadController && event.data && event.data.type === "SW_UPDATED") {
       const note = document.createElement("div");
       note.style.cssText =
         "position:fixed;bottom:18px;left:50%;transform:translateX(-50%);" +

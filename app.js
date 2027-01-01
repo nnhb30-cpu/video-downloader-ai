@@ -1431,7 +1431,7 @@ async function cloudRender() {
     if (trimEnd > 0 && trimEnd <= trimStart) throw new Error("تحقق من القص: البداية قبل النهاية.");
     setExportProgress(30, "جارٍ التصيير على الخادم... قد يستغرق أول طلب دقيقة لإيقاظ الخادم المجاني.");
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6 * 60 * 1000);
+    const timeout = setTimeout(() => controller.abort(), 9 * 60 * 1000);
     let res;
     try {
       res = await fetch(WORKER_URL + "/api/render", {

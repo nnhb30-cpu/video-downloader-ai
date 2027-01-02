@@ -19,6 +19,7 @@ const EN_TEXT = {
   "استخدم الأداة للمحتوى الذي تملكه أو لديك حق تنزيله، والتزم بشروط المنصة المصدر.":"Use this tool only for content you own or have the right to download, and follow the source platform's terms.",
   "اختيار ملف فيديو من جهازك":"Choose a video file from your device",
   "أسئلة سريعة":"Quick questions",
+  "اقرأ شرح A Studio الكامل في مدونة مختبر الأدوات":"Read the full A Studio guide on the Tools Lab blog (Arabic)",
   "المجاني والمدفوع":"Free & Pro",
   "مجاني":"Free",
   "تحرير وتصدير محلي في متصفحك بلا حدود":"Unlimited local editing & export in your browser",
